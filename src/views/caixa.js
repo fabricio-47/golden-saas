@@ -152,7 +152,7 @@ function caixaPage({ user, flash, csrfToken, ativo, lojas, abertas, recentes, pe
 }
 
 // ---------------- Detalhe / resumo de uma sessão ----------------
-function caixaSessaoPage({ user, flash, csrfToken, sessao: s, esperadoAgora, vendas, movimentos, gestor, limite, ehOperador }) {
+function caixaSessaoPage({ user, flash, csrfToken, sessao: s, esperadoAgora, vendas, movimentos, gestor, limite, ehOperador, osSessao = [], parcelasDinheiro = [] }) {
   const aberto = s.status === 'aberto';
   const linhasResumo = FORMAS.map(([f, label]) => {
     if (aberto) {
@@ -195,6 +195,15 @@ function caixaSessaoPage({ user, flash, csrfToken, sessao: s, esperadoAgora, ven
       return `<tr><td><a class="link-btn" href="/vendas/${v.id}">${escapeHtml(v.numero)}</a></td><td>${escapeHtml(v.cliente_nome || '-')}</td><td>${formatDate(v.finalizada_at)}</td><td>${formas || '-'}${Number(v.troco) > 0 ? ` <span class="muted">(troco ${formatMoney(v.troco)})</span>` : ''}</td><td style="text-align:right;">${formatMoney(v.valor_total)}</td></tr>`;
     })
     .join('');
+  const osRows = (osSessao || [])
+    .map((o) => {
+      const formas = (o.pagamentos || []).map((p) => `${FORMA_LABEL[p.forma] || escapeHtml(p.forma)} ${formatMoney(p.valor)}`).join(' + ');
+      return `<tr><td><a class="link-btn" href="/os/${o.id}">${escapeHtml(o.numero)}</a></td><td>${escapeHtml(o.cliente_nome || '-')}</td><td>${formatDate(o.pago_em)}</td><td>${formas || '-'}${Number(o.troco) > 0 ? ` <span class="muted">(troco ${formatMoney(o.troco)})</span>` : ''}</td><td style="text-align:right;">${formatMoney(o.total)}</td></tr>`;
+    })
+    .join('');
+  const parcRows = (parcelasDinheiro || [])
+    .map((mv) => `<tr><td>${formatDate(mv.created_at)}</td><td>${escapeHtml(mv.descricao || '')}</td><td style="text-align:right;">${formatMoney(mv.valor)}</td></tr>`)
+    .join('');
   const movRows = (movimentos || [])
     .map((mv) => `<tr><td>${formatDate(mv.created_at)}</td><td>${mv.tipo === 'sangria' ? 'Sangria' : 'Suprimento'}</td><td>${escapeHtml(mv.descricao || '')}</td><td style="text-align:right;">${mv.tipo === 'sangria' ? '−' : '+'} ${formatMoney(mv.valor)}</td></tr>`)
     .join('');
@@ -219,7 +228,7 @@ function caixaSessaoPage({ user, flash, csrfToken, sessao: s, esperadoAgora, ven
           <thead><tr><th>Forma</th><th style="text-align:right;">Esperado</th><th style="text-align:right;">Contado</th><th>Diferença</th></tr></thead>
           <tbody>${linhasResumo}</tbody>
         </table>
-        <p class="muted" style="margin-top:8px;">Dinheiro esperado = fundo de troco + vendas em dinheiro − troco + suprimentos − sangrias.</p>
+        <p class="muted" style="margin-top:8px;">Dinheiro esperado = fundo de troco + dinheiro recebido (vendas, O.S. e parcelas de locação, já sem o troco) + suprimentos − sangrias.</p>
         ${s.justificativa ? `<p><strong>Justificativa do operador:</strong> ${escapeHtml(s.justificativa)}</p>` : ''}
         ${s.status === 'conferido' ? `<p><strong>Conferido</strong> por ${escapeHtml(s.conferido_nome || '-')} em ${formatDate(s.conferido_em)}${s.conferido_obs ? ` — ${escapeHtml(s.conferido_obs)}` : ''}.</p>` : ''}
       </div>
@@ -228,6 +237,8 @@ function caixaSessaoPage({ user, flash, csrfToken, sessao: s, esperadoAgora, ven
         <h2>Vendas recebidas nesta sessão</h2>
         ${vendasRows ? `<table><thead><tr><th>Venda</th><th>Cliente</th><th>Baixa</th><th>Pagamento</th><th style="text-align:right;">Total</th></tr></thead><tbody>${vendasRows}</tbody></table>` : '<div class="empty">Nenhuma venda recebida nesta sessão.</div>'}
       </div>
+      ${osRows ? `<div class="card"><h2>O.S. recebidas nesta sessão</h2><table><thead><tr><th>O.S.</th><th>Cliente</th><th>Baixa</th><th>Pagamento</th><th style="text-align:right;">Total</th></tr></thead><tbody>${osRows}</tbody></table></div>` : ''}
+      ${parcRows ? `<div class="card"><h2>Parcelas de locação em dinheiro</h2><table><thead><tr><th>Data</th><th>Descrição</th><th style="text-align:right;">Valor</th></tr></thead><tbody>${parcRows}</tbody></table></div>` : ''}
       <div class="card">
         <h2>Sangrias e suprimentos</h2>
         ${movRows ? `<table><thead><tr><th>Data</th><th>Tipo</th><th>Motivo</th><th style="text-align:right;">Valor</th></tr></thead><tbody>${movRows}</tbody></table>` : '<div class="empty">Nenhuma sangria ou suprimento.</div>'}

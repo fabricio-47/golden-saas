@@ -13,6 +13,8 @@ const { db, hashPassword } = require('./src/db');
 const {
   createSession,
   destroySession,
+  destroyOtherSessions,
+  setTrocarSenha,
   getSession,
   verifyPassword,
   setSessionCookie,
@@ -51,7 +53,7 @@ const {
   canEditLoja,
 } = require('./src/roles');
 
-const { loginPage } = require('./src/views/login');
+const { loginPage, minhaSenhaPage } = require('./src/views/login');
 const { licencaPage } = require('./src/views/licenca');
 const { dashboardPage } = require('./src/views/dashboard');
 const { clientesListPage, clienteFormPage, clienteShowPage } = require('./src/views/clientes');
@@ -307,38 +309,80 @@ function maiorDiferencaSessao(s) {
   );
 }
 // Valor esperado na gaveta/maquininha para cada forma de pagamento da sessão.
+// Dinheiro vem do livro de movimentos (entradas já descontam o troco: vendas,
+// O.S. e parcelas de locação em dinheiro). Pix/cartão vêm dos pagamentos das
+// vendas e O.S. que receberam baixa nesta sessão.
 function esperadoSessaoCaixa(sessao) {
-  const porForma = db
-    .prepare(
+  const tot = { dinheiro: 0, pix: 0, debito: 0, credito: 0 };
+  const somar = (rows) => {
+    for (const r of rows) if (Object.prototype.hasOwnProperty.call(tot, r.forma) && r.forma !== 'dinheiro') tot[r.forma] += r.total;
+  };
+  somar(
+    db.prepare(
       `SELECT p.forma, COALESCE(SUM(p.valor), 0) AS total FROM venda_pagamentos p
        JOIN vendas v ON v.id = p.venda_id
        WHERE v.caixa_sessao_id = ? AND v.status = 'concluida' GROUP BY p.forma`
-    )
-    .all(sessao.id);
-  const tot = { dinheiro: 0, pix: 0, debito: 0, credito: 0 };
-  for (const r of porForma) if (Object.prototype.hasOwnProperty.call(tot, r.forma)) tot[r.forma] = r.total;
-  const vendasInfo = db
-    .prepare("SELECT COUNT(*) AS qtd, COALESCE(SUM(troco), 0) AS troco FROM vendas WHERE caixa_sessao_id = ? AND status = 'concluida'")
-    .get(sessao.id);
+    ).all(sessao.id)
+  );
+  somar(
+    db.prepare(
+      `SELECT p.forma, COALESCE(SUM(p.valor), 0) AS total FROM os_pagamentos p
+       JOIN ordens_servico o ON o.id = p.os_id
+       WHERE o.caixa_sessao_id = ? AND o.pago_em IS NOT NULL GROUP BY p.forma`
+    ).all(sessao.id)
+  );
   const mov = db
     .prepare(
-      `SELECT COALESCE(SUM(CASE WHEN tipo = 'suprimento' THEN valor ELSE 0 END), 0) AS suprimentos,
+      `SELECT COALESCE(SUM(CASE WHEN tipo = 'entrada' THEN valor ELSE 0 END), 0) AS entradas,
+              COALESCE(SUM(CASE WHEN tipo = 'suprimento' THEN valor ELSE 0 END), 0) AS suprimentos,
               COALESCE(SUM(CASE WHEN tipo = 'sangria' THEN valor ELSE 0 END), 0) AS sangrias
        FROM caixa_movimentos WHERE sessao_id = ?`
     )
     .get(sessao.id);
-  const dinheiro = (Number(sessao.fundo_troco) || 0) + tot.dinheiro - vendasInfo.troco + mov.suprimentos - mov.sangrias;
-  return {
-    dinheiro: Math.round(dinheiro * 100) / 100,
-    pix: tot.pix,
-    debito: tot.debito,
-    credito: tot.credito,
-    vendasDinheiro: tot.dinheiro,
-    troco: vendasInfo.troco,
-    qtdVendas: vendasInfo.qtd,
-    suprimentos: mov.suprimentos,
-    sangrias: mov.sangrias,
-  };
+  tot.dinheiro = Math.round(((Number(sessao.fundo_troco) || 0) + mov.entradas + mov.suprimentos - mov.sangrias) * 100) / 100;
+  for (const f of ['pix', 'debito', 'credito']) tot[f] = Math.round(tot[f] * 100) / 100;
+  return { ...tot, entradasDinheiro: mov.entradas, suprimentos: mov.suprimentos, sangrias: mov.sangrias };
+}
+// Confere a lista de pagamentos contra o total. Troco só sai do dinheiro.
+function conferePagamentos(total, pagamentos) {
+  if (!pagamentos.length) return { erro: 'Informe como o cliente pagou (forma e valor) antes de dar baixa.' };
+  const totalC = centavos(total);
+  const pagoC = pagamentos.reduce((s, p) => s + centavos(p.valor), 0);
+  const dinheiroC = pagamentos.filter((p) => p.forma === 'dinheiro').reduce((s, p) => s + centavos(p.valor), 0);
+  if (pagoC < totalC) {
+    return { erro: `Os pagamentos somam ${formatMoney(pagoC / 100)}, mas o total é ${formatMoney(totalC / 100)}. Falta ${formatMoney((totalC - pagoC) / 100)}.` };
+  }
+  const trocoC = pagoC - totalC;
+  if (trocoC > dinheiroC) {
+    return { erro: `Os pagamentos passam do total em ${formatMoney(trocoC / 100)}. Só dá troco de dinheiro — corrija os valores de pix/cartão.` };
+  }
+  return { trocoC, dinheiroC };
+}
+// Dinheiro recebido fora de venda/O.S. (ex.: parcela de locação no balcão).
+// Com o caixa ligado, exige caixa aberto do operador e entra nele.
+function caixaEntradaAvulsa({ user, valor, descricao, parcelaId }) {
+  if (!caixaSessaoAtivo()) return { ok: true, sessao: null, registrado: false };
+  if (!userCanAccessModulo(user, 'caixa')) {
+    return { ok: false, erro: 'Recebimento em dinheiro entra no caixa, e seu usuário não tem permissão de caixa.' };
+  }
+  const sessao = sessoesAbertasDoUsuario(user.id)[0];
+  if (!sessao) return { ok: false, erro: 'Recebimento em dinheiro: abra o seu caixa antes (Financeiro > Abrir/fechar caixa).' };
+  db.prepare("INSERT INTO caixa_movimentos (tipo, valor, descricao, usuario_id, sessao_id, loja_id, parcela_id) VALUES ('entrada', ?, ?, ?, ?, ?, ?)")
+    .run(valor, descricao, user.id, sessao.id, sessao.loja_id, parcelaId || null);
+  return { ok: true, sessao, registrado: true };
+}
+// Desfaz o dinheiro de uma parcela, só se o caixa dela ainda estiver aberto.
+function caixaEstornoParcela(parcelaId) {
+  const mv = db.prepare("SELECT m.*, s.status AS sessao_status FROM caixa_movimentos m LEFT JOIN caixa_sessoes s ON s.id = m.sessao_id WHERE m.parcela_id = ? AND m.tipo = 'entrada'").get(parcelaId);
+  if (!mv) return { ok: true };
+  if (mv.sessao_id && mv.sessao_status !== 'aberto') {
+    return { ok: false, erro: `Este dinheiro entrou no caixa #${mv.sessao_id}, que já foi fechado. Não dá pra estornar — lance o ajuste com a Direção.` };
+  }
+  db.prepare('DELETE FROM caixa_movimentos WHERE id = ?').run(mv.id);
+  return { ok: true };
+}
+function parcelaNoCaixa(parcelaId) {
+  return !!db.prepare("SELECT 1 FROM caixa_movimentos WHERE parcela_id = ? AND tipo = 'entrada'").get(parcelaId);
 }
 // Lê a lista de pagamentos informada no formulário (mesmo formato da tela de venda).
 function parsePagamentosForm(raw) {
@@ -390,19 +434,9 @@ function darBaixaVenda({ venda, user, body, files, pagamentosNovos }) {
     pagamentosNovos && pagamentosNovos.length
       ? pagamentosNovos
       : db.prepare('SELECT * FROM venda_pagamentos WHERE venda_id = ?').all(venda.id);
-  if (!pagamentos.length) {
-    return { ok: false, erro: 'Informe como o cliente pagou (forma e valor) antes de dar baixa.' };
-  }
-  const totalC = centavos(venda.valor_total);
-  const pagoC = pagamentos.reduce((s, p) => s + centavos(p.valor), 0);
-  const dinheiroC = pagamentos.filter((p) => p.forma === 'dinheiro').reduce((s, p) => s + centavos(p.valor), 0);
-  if (pagoC < totalC) {
-    return { ok: false, erro: `Os pagamentos somam ${formatMoney(pagoC / 100)}, mas a venda é de ${formatMoney(totalC / 100)}. Falta ${formatMoney((totalC - pagoC) / 100)}.` };
-  }
-  const trocoC = pagoC - totalC;
-  if (trocoC > dinheiroC) {
-    return { ok: false, erro: `Os pagamentos passam do total em ${formatMoney(trocoC / 100)}. Só dá troco de dinheiro — corrija os valores de pix/cartão.` };
-  }
+  const conf = conferePagamentos(venda.valor_total, pagamentos);
+  if (conf.erro) return { ok: false, erro: conf.erro };
+  const { trocoC, dinheiroC } = conf;
 
   const temDigital = pagamentos.some((p) => ['pix', 'debito', 'credito'].includes(p.forma));
   let compSaved = null;
@@ -447,6 +481,70 @@ function darBaixaVenda({ venda, user, body, files, pagamentosNovos }) {
     gerarContasReceberDaVenda(vendaAtualizada, user);
   } catch (err) {
     console.error('[contas-receber] Falha ao gerar parcelas a partir da Venda:', err);
+  }
+  return { ok: true, troco: trocoC / 100 };
+}
+
+function caixaInfoParaOS(user) {
+  if (!caixaSessaoAtivo()) return { modo: false };
+  return { modo: true, podeCaixa: userCanAccessModulo(user, 'caixa'), temLoja: true, sessao: sessoesAbertasDoUsuario(user.id)[0] || null };
+}
+function totalOS(os) {
+  return Math.max(0, (Number(os.valor_pecas) || 0) + (Number(os.valor_mao_obra) || 0) - (Number(os.desconto) || 0));
+}
+// Recebimento (baixa) da O.S.: mesmas regras da venda.
+function darBaixaOS({ os, user, body, files, pagamentos }) {
+  if (os.pago_em) return { ok: false, erro: 'Esta O.S. já foi recebida.' };
+  const total = totalOS(os);
+  if (total <= 0) return { ok: false, erro: 'O.S. sem valor — preencha produtos/mão de obra antes de receber.' };
+  let sessao = null;
+  if (caixaSessaoAtivo()) {
+    if (!userCanAccessModulo(user, 'caixa')) return { ok: false, erro: 'Seu usuário não tem permissão de caixa.' };
+    sessao = sessoesAbertasDoUsuario(user.id)[0] || null;
+    if (!sessao) return { ok: false, erro: 'Você não tem caixa aberto. Abra o caixa em Financeiro > Abrir/fechar caixa.' };
+  } else if (senhaCaixaConfigurada() && !validarSenhaCaixa(body.senha_caixa)) {
+    return { ok: false, erro: 'Senha do caixa incorreta. A baixa não foi feita.' };
+  }
+  const conf = conferePagamentos(total, pagamentos);
+  if (conf.erro) return { ok: false, erro: conf.erro };
+  const { trocoC, dinheiroC } = conf;
+  let compSaved = null;
+  if (pagamentos.some((p) => p.forma !== 'dinheiro')) {
+    const compFile = (files || []).find((f) => f.fieldName === 'comprovante' && f.data && f.data.length > 0);
+    if (!compFile) return { ok: false, erro: 'Pagamento digital (pix/cartão): anexe o comprovante para dar baixa.' };
+    compSaved = saveReceiptFile('os', os.id, compFile);
+    if (!compSaved) return { ok: false, erro: 'Comprovante inválido. Envie um PDF, JPG ou PNG.' };
+  }
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM os_pagamentos WHERE os_id = ?').run(os.id);
+    const ins = db.prepare('INSERT INTO os_pagamentos (os_id, forma, valor, parcelas) VALUES (?, ?, ?, ?)');
+    for (const p of pagamentos) ins.run(os.id, p.forma, p.valor, p.parcelas);
+    const forma = pagamentos.length === 1 ? pagamentos[0].forma : 'misto';
+    const parcelas = pagamentos.length === 1 ? pagamentos[0].parcelas || null : null;
+    db.prepare(
+      `UPDATE ordens_servico SET pago_em = datetime('now'), forma_pagamento = ?, parcelas = ?, troco = ?, caixa_sessao_id = ?, baixa_por = ?,
+         comprovante_caminho = COALESCE(?, comprovante_caminho), comprovante_nome = COALESCE(?, comprovante_nome), updated_at = datetime('now') WHERE id = ?`
+    ).run(forma, parcelas, trocoC ? trocoC / 100 : null, sessao ? sessao.id : null, user.id,
+      compSaved ? compSaved.caminho_arquivo : null, compSaved ? compSaved.nome_arquivo : null, os.id);
+    const dinheiroLiquido = (dinheiroC - trocoC) / 100;
+    if (dinheiroLiquido > 0) {
+      db.prepare("INSERT INTO caixa_movimentos (tipo, valor, descricao, usuario_id, sessao_id, loja_id, os_id) VALUES ('entrada', ?, ?, ?, ?, ?, ?)")
+        .run(dinheiroLiquido, `O.S. ${os.numero}`, user.id, sessao ? sessao.id : null, sessao ? sessao.loja_id : user.loja_id || null, os.id);
+    }
+    // Crédito parcelado gera as parcelas a receber (se ainda não existirem).
+    const jaTem = db.prepare('SELECT COUNT(*) c FROM contas_receber WHERE ordem_servico_id = ?').get(os.id).c;
+    if (!jaTem) {
+      for (const p of pagamentos) {
+        if (p.forma === 'credito' && p.parcelas > 1) {
+          inserirParcelasAReceber({ parcelas: p.parcelas, total: p.valor, lojaId: sessao ? sessao.loja_id : user.loja_id, clienteId: os.cliente_id, ordemServicoId: os.id, origemLabel: `O.S. ${os.numero}` });
+        }
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
   }
   return { ok: true, troco: trocoC / 100 };
 }
@@ -1084,6 +1182,7 @@ function buildOsEmailContent(os, clienteNome, tipo) {
 
 // ---------- request handler ----------
 
+const SENHAS_PADRAO = ['golden123', '123456', 'admin', 'senha123'];
 const PUBLIC_PATHS = new Set(['/api/crm/lead', '/login', '/licenca', '/catalogo', '/manifest.webmanifest', '/sw.js', '/icon-192.png', '/icon-512.png']);
 const pwa = require('./src/assets/pwa');
 
@@ -1105,6 +1204,11 @@ async function handler(req, res) {
           pode_ver_outras_lojas: session.pode_ver_outras_lojas,
         }
       : null;
+
+    // Senha padrão/fraca: nada funciona até trocar (só a própria tela de senha e sair).
+    if (session && session.trocarSenha && pathname !== '/minha-senha' && pathname !== '/logout') {
+      return method === 'GET' ? redirect(res, '/minha-senha') : forbidden(res);
+    }
 
     // O catálogo público e as fotos de produto (pasta peca-*) ficam acessíveis
     // sem login nem licença. Só fotos de produto — comprovantes e contratos não.
@@ -1263,8 +1367,37 @@ async function handler(req, res) {
       if (!found) {
         return send(res, 200, loginPage({ error: 'E-mail ou senha inválidos.', email }));
       }
-      const sessionId = createSession(found);
+      // Senha padrão de fábrica (golden123) ou fraca: entra, mas é obrigado a trocar antes de usar o sistema.
+      const senhaFraca = SENHAS_PADRAO.includes(String(password || '')) || String(password || '').length < 6;
+      const sessionId = createSession(found, { trocarSenha: senhaFraca });
       setSessionCookie(res, sessionId);
+      return redirect(res, senhaFraca ? '/minha-senha' : '/');
+    }
+
+    if (pathname === '/minha-senha' && method === 'GET') {
+      if (!user) return redirect(res, '/login');
+      return send(res, 200, minhaSenhaPage({ user, flash: takeFlash(session.sessionId), csrfToken: session.csrfToken, obrigatoria: session.trocarSenha }));
+    }
+    if (pathname === '/minha-senha' && method === 'POST') {
+      if (!user) return redirect(res, '/login');
+      if (!body.csrf || body.csrf !== session.csrfToken) return forbidden(res);
+      const atual = String(body.senha_atual || '');
+      const nova = String(body.senha_nova || '');
+      const nova2 = String(body.senha_nova2 || '');
+      const erroSenha = (msg) => {
+        setFlash(session.sessionId, 'error', msg);
+        return redirect(res, '/minha-senha');
+      };
+      if (!verifyPassword(user.email, atual)) return erroSenha('Senha atual incorreta.');
+      if (nova.length < 8) return erroSenha('A nova senha precisa ter pelo menos 8 caracteres.');
+      if (nova !== nova2) return erroSenha('As duas senhas novas não conferem.');
+      if (nova === atual) return erroSenha('A nova senha precisa ser diferente da atual.');
+      if (SENHAS_PADRAO.includes(nova)) return erroSenha('Essa senha é conhecida demais. Escolha outra.');
+      const salt = crypto.randomBytes(16).toString('hex');
+      db.prepare('UPDATE users SET password_hash = ?, password_salt = ? WHERE id = ?').run(hashPassword(nova, salt), salt, user.id);
+      setTrocarSenha(session.sessionId, false);
+      destroyOtherSessions(user.id, session.sessionId);
+      setFlash(session.sessionId, 'success', 'Senha trocada. Os outros aparelhos logados com seu usuário foram desconectados.');
       return redirect(res, '/');
     }
 
@@ -3549,6 +3682,30 @@ async function handler(req, res) {
       return redirect(res, `/os/${m.id}`);
     }
 
+    // O.S. já recebida: produtos e serviços ficam travados (mudariam o total pago).
+    {
+      const mOsTrava = method === 'POST' ? pathname.match(/^\/os\/(\d+)\/(pecas|servicos)(\/|$)/) : null;
+      if (mOsTrava) {
+        const osTrava = db.prepare('SELECT pago_em FROM ordens_servico WHERE id = ?').get(mOsTrava[1]);
+        if (osTrava && osTrava.pago_em) {
+          setFlash(session.sessionId, 'error', 'Esta O.S. já foi recebida — produtos e serviços não podem mais mudar.');
+          return redirect(res, `/os/${mOsTrava[1]}`);
+        }
+      }
+    }
+
+    if ((m = matchRoute('/os/:id/receber', pathname)) && method === 'POST') {
+      const os = db.prepare('SELECT * FROM ordens_servico WHERE id = ?').get(m.id);
+      if (!os) return notFound(res);
+      if (!os.ativo) {
+        setFlash(session.sessionId, 'error', 'O.S. desativada não recebe pagamento.');
+        return redirect(res, `/os/${m.id}`);
+      }
+      const baixa = darBaixaOS({ os, user, body, files, pagamentos: parsePagamentosForm(body.pagamentos_json) });
+      setFlash(session.sessionId, baixa.ok ? 'success' : 'error', baixa.ok ? `Pagamento da O.S. recebido.${baixa.troco > 0 ? ' Troco: ' + formatMoney(baixa.troco) + '.' : ''}` : baixa.erro);
+      return redirect(res, `/os/${m.id}`);
+    }
+
     if ((m = matchRoute('/os/:id/pecas', pathname)) && method === 'POST') {
       if (bloqueiaCriarOS(res, user)) return;
       const os = db.prepare('SELECT * FROM ordens_servico WHERE id = ?').get(m.id);
@@ -3701,14 +3858,16 @@ async function handler(req, res) {
       const checklist = parseChecklistFromBody(body);
       const status = ['orcamento', 'execucao', 'concluida'].includes(body.status) ? body.status : os.status;
       const dataConclusao = status === 'concluida' ? (os.data_conclusao || new Date().toISOString()) : null;
-      const valorPecas = toFloatOrNull(body.valor_pecas);
-      const valorMaoObra = toFloatOrNull(body.valor_mao_obra);
-      const formaPagamento = body.forma_pagamento || null;
-      const parcelas = formaPagamento === 'credito' ? toIntOrNull(body.parcelas) : null;
+      // Depois de recebida, valores e forma de pagamento da O.S. ficam travados.
+      const osPaga = !!os.pago_em;
+      const valorPecas = osPaga ? os.valor_pecas : toFloatOrNull(body.valor_pecas);
+      const valorMaoObra = osPaga ? os.valor_mao_obra : toFloatOrNull(body.valor_mao_obra);
+      const formaPagamento = osPaga ? os.forma_pagamento : body.forma_pagamento || null;
+      const parcelas = osPaga ? os.parcelas : formaPagamento === 'credito' ? toIntOrNull(body.parcelas) : null;
       const prioridade = PRIORIDADES_OS.includes(body.prioridade) ? body.prioridade : os.prioridade || 'normal';
       const previsaoEntrega = body.previsao_entrega || null;
       const tecnicoId = validTecnicoId(body.tecnico_id);
-      const desconto = toFloatOrNull(body.desconto) || 0;
+      const desconto = osPaga ? Number(os.desconto) || 0 : toFloatOrNull(body.desconto) || 0;
       const totalEstimado = Math.max(0, (valorPecas || 0) + (valorMaoObra || 0) - desconto);
       db.prepare(
         `UPDATE ordens_servico SET cliente_id=?, bicicleta_id=?, status=?, checklist_json=?, problema_relatado=?, diagnostico=?, servicos_realizados=?, valor_pecas=?, valor_mao_obra=?, desconto=?, valor_estimado=?, forma_pagamento=?, parcelas=?, data_conclusao=?, prioridade=?, previsao_entrega=?, acessorios=?, termos_garantia=?, tecnico_id=?, updated_at=datetime('now') WHERE id=?`
@@ -3756,7 +3915,7 @@ async function handler(req, res) {
         : db.prepare('SELECT * FROM pecas WHERE loja_id = ? ORDER BY nome ASC').all(user.loja_id));
       const osServicos = db.prepare('SELECT * FROM os_servicos WHERE ordem_servico_id = ? ORDER BY created_at DESC').all(m.id);
       const servicosDisponiveis = db.prepare('SELECT * FROM tipos_servico WHERE ativo = 1 ORDER BY nome ASC').all();
-      return send(res, 200, ordemShowPage({ user, flash: takeFlash(session.sessionId), os, midiasChecklist, midiasServico, osPecas, pecasDisponiveis, osServicos, servicosDisponiveis, csrfToken: session.csrfToken, podeAlterar: podeAlterarExcluir(user) }));
+      return send(res, 200, ordemShowPage({ user, flash: takeFlash(session.sessionId), os, midiasChecklist, midiasServico, osPecas, pecasDisponiveis, osServicos, servicosDisponiveis, csrfToken: session.csrfToken, podeAlterar: podeAlterarExcluir(user), osPagamentos: db.prepare('SELECT * FROM os_pagamentos WHERE os_id = ? ORDER BY id').all(os.id), caixaInfo: caixaInfoParaOS(user), senhaCaixaConfig: senhaCaixaExigida(), totalOS: totalOS(os) }));
     }
 
     // ---------------- VENDA DIRETO ----------------
@@ -3816,7 +3975,7 @@ async function handler(req, res) {
     if (
       await handleLocacaoPro({
         req, res, url, pathname, method, body, files, user, session,
-        h: { send, redirect, setFlash, takeFlash, hasManagementAccess, forbidden, notFound, matchRoute, enviarCsv, locacaoAtiva },
+        h: { send, redirect, setFlash, takeFlash, hasManagementAccess, forbidden, notFound, matchRoute, enviarCsv, locacaoAtiva, caixa: { caixaEntradaAvulsa, caixaEstornoParcela, parcelaNoCaixa } },
       })
     ) return;
     // ---------------- LOCAÇÃO — FROTA (só quando LOCACAO_ENABLED=1) ----------------
@@ -5124,7 +5283,21 @@ async function handler(req, res) {
       const pgs = db.prepare('SELECT p.* FROM venda_pagamentos p JOIN vendas v ON v.id = p.venda_id WHERE v.caixa_sessao_id = ?').all(sx.id);
       for (const v of vendasSessao) v.pagamentos = pgs.filter((p) => p.venda_id === v.id);
       const movs = db.prepare("SELECT * FROM caixa_movimentos WHERE sessao_id = ? AND tipo IN ('suprimento', 'sangria') ORDER BY id ASC").all(sx.id);
+      const osSessao = db
+        .prepare(
+          `SELECT o.id, o.numero, o.pago_em, o.troco, o.valor_pecas, o.valor_mao_obra, o.desconto, c.nome AS cliente_nome FROM ordens_servico o
+           LEFT JOIN clientes c ON c.id = o.cliente_id WHERE o.caixa_sessao_id = ? AND o.pago_em IS NOT NULL ORDER BY o.id ASC`
+        )
+        .all(sx.id);
+      const osPgs = db.prepare('SELECT p.* FROM os_pagamentos p JOIN ordens_servico o ON o.id = p.os_id WHERE o.caixa_sessao_id = ?').all(sx.id);
+      for (const o of osSessao) {
+        o.pagamentos = osPgs.filter((p) => p.os_id === o.id);
+        o.total = totalOS(o);
+      }
+      const parcelasDinheiro = db.prepare("SELECT * FROM caixa_movimentos WHERE sessao_id = ? AND tipo = 'entrada' AND parcela_id IS NOT NULL ORDER BY id ASC").all(sx.id);
       return send(res, 200, caixaSessaoPage({
+        osSessao,
+        parcelasDinheiro,
         user,
         flash: takeFlash(session.sessionId),
         csrfToken: session.csrfToken,

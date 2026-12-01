@@ -718,31 +718,36 @@ function vendaItensSection(venda, itens, pecasDisponiveis, servicosDisponiveis, 
 // Formulário de baixa: o caixa confirma COMO o cliente pagou (forma e valor de
 // cada parte). A soma precisa bater com o total; troco só sai do dinheiro.
 function baixaVendaCard(venda, pagamentos, csrfToken, senhaCaixaConfig, caixaInfo) {
+  return baixaPagamentoCard({ action: `/vendas/${venda.id}/finalizar`, total: venda.valor_total, pagamentos, csrfToken, senhaCaixaConfig, caixaInfo, oQue: 'venda' });
+}
+
+// Cartão de baixa genérico (venda e O.S.).
+function baixaPagamentoCard({ action, total: totalBruto, pagamentos, csrfToken, senhaCaixaConfig, caixaInfo, oQue = 'venda' }) {
   const info = caixaInfo || { modo: false };
   if (info.modo) {
     if (!info.podeCaixa) {
       return `<div class="card" style="border-left:4px solid #8a6d1f;"><h2 style="margin-top:0;">Aguardando o caixa</h2>
-        <p class="muted" style="margin:0;">Seu usuário não opera o caixa. A baixa desta venda é feita por quem está com o caixa aberto.</p></div>`;
+        <p class="muted" style="margin:0;">Seu usuário não opera o caixa. A baixa ${oQue === 'os' ? 'desta O.S.' : 'desta venda'} é feita por quem está com o caixa aberto.</p></div>`;
     }
-    if (!info.temLoja) {
+    if (oQue === 'venda' && !info.temLoja) {
       return `<div class="card" style="border-left:4px solid #a1352a;"><h2 style="margin-top:0;">Venda sem loja</h2>
         <p class="muted" style="margin:0;">Esta venda está como "Geral". Com o caixa por loja ligado, a baixa precisa ser numa loja — refaça a venda escolhendo a loja.</p></div>`;
     }
     if (!info.sessao) {
       return `<div class="card" style="border-left:4px solid #a1352a;"><h2 style="margin-top:0;">Caixa fechado</h2>
-        <p class="muted" style="margin-top:-4px;">Você não tem caixa aberto na loja desta venda.</p>
+        <p class="muted" style="margin-top:-4px;">${oQue === 'os' ? 'Você não tem caixa aberto.' : 'Você não tem caixa aberto na loja desta venda.'}</p>
         <a class="btn" href="/caixa">Abrir caixa</a></div>`;
     }
   }
   const inicial = JSON.stringify(
     (pagamentos || []).map((p) => ({ forma: p.forma, valor: Number(p.valor) || 0, parcelas: p.parcelas || null }))
   ).replace(/</g, '\\u003c');
-  const total = Number(venda.valor_total) || 0;
+  const total = Number(totalBruto) || 0;
   return `
         <div class="card" style="border-left:4px solid #8a6d1f;">
           <h2 style="margin-top:0;">Dar baixa (confirmar pagamento)</h2>
-          <p class="muted" style="margin-top:-4px;">${info.modo ? `Entra no seu caixa #${info.sessao.id}.` : 'Só o caixa confirma, depois que o dinheiro entrou na conta da empresa.'} Informe como o cliente pagou — a soma precisa fechar com o total (${formatMoney(total)}). Troco só sai do dinheiro.</p>
-          <form method="POST" action="/vendas/${venda.id}/finalizar" enctype="multipart/form-data" onsubmit="return bxValida();">
+          <p class="muted" style="margin-top:-4px;">${info.modo ? `Entra no seu caixa #${info.sessao.id}${info.sessao.loja_nome ? ' (' + escapeHtml(info.sessao.loja_nome) + ')' : ''}.` : 'Só o caixa confirma, depois que o dinheiro entrou na conta da empresa.'} Informe como o cliente pagou — a soma precisa fechar com o total (${formatMoney(total)}). Troco só sai do dinheiro.</p>
+          <form method="POST" action="${action}" enctype="multipart/form-data" onsubmit="return bxValida();">
             <input type="hidden" name="csrf" value="${csrfToken}">
             <div class="form-grid">
               <div class="field"><label for="bx_forma">Forma</label>
@@ -817,7 +822,7 @@ function baixaVendaCard(venda, pagamentos, csrfToken, senhaCaixaConfig, caixaInf
                 if (!itens.length) { alert('Lance como o cliente pagou.'); return false; }
                 if (c.troco < 0) { alert('Falta ' + money(-c.troco) + ' pra fechar o total.'); return false; }
                 if (c.troco > c.din) { alert('Os valores passam do total e não há dinheiro pra troco. Corrija.'); return false; }
-                return confirm('Dar baixa nesta venda?' + (c.troco > 0 ? ' Troco: ' + money(c.troco) + '.' : '') + ' Depois não dá pra alterar.');
+                return confirm('Confirmar o recebimento?' + (c.troco > 0 ? ' Troco: ' + money(c.troco) + '.' : '') + ' Depois não dá pra alterar.');
               };
               render();
             })();
@@ -998,4 +1003,5 @@ module.exports = {
   STATUS_LABELS,
   FORMA_PAGAMENTO_LABELS,
   formaPagamentoLabel,
+  baixaPagamentoCard,
 };

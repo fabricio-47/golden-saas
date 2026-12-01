@@ -1250,6 +1250,41 @@ ensureColumn('vendas', 'baixa_por', 'INTEGER');
 ensureColumn('config_geral', 'caixa_sessao_ativo', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('config_geral', 'caixa_limite_diferenca', 'REAL NOT NULL DEFAULT 10');
 
+// Recebimento da O.S. (baixa) — mesmas regras da venda: formas de pagamento,
+// troco, comprovante e caixa do operador.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS os_pagamentos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    os_id INTEGER NOT NULL REFERENCES ordens_servico(id) ON DELETE CASCADE,
+    forma TEXT NOT NULL,
+    valor REAL NOT NULL DEFAULT 0,
+    parcelas INTEGER,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+ensureColumn('ordens_servico', 'pago_em', 'TEXT');
+ensureColumn('ordens_servico', 'troco', 'REAL');
+ensureColumn('ordens_servico', 'caixa_sessao_id', 'INTEGER');
+ensureColumn('ordens_servico', 'baixa_por', 'INTEGER');
+ensureColumn('ordens_servico', 'comprovante_caminho', 'TEXT');
+ensureColumn('ordens_servico', 'comprovante_nome', 'TEXT');
+ensureColumn('caixa_movimentos', 'os_id', 'INTEGER');
+ensureColumn('caixa_movimentos', 'parcela_id', 'INTEGER');
+
+// Sessões de login gravadas no banco: deploy/reinício do servidor não desloga
+// mais ninguém. Guarda só o hash do id (o cookie não fica legível no banco).
+db.exec(`
+  CREATE TABLE IF NOT EXISTS auth_sessoes (
+    id_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    csrf_token TEXT NOT NULL,
+    trocar_senha INTEGER NOT NULL DEFAULT 0,
+    expira_em INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS idx_auth_sessoes_user ON auth_sessoes(user_id);
+`);
+
 seed();
 // Libera o módulo CRM para quem já vê Vendas (uma vez só; depois vale o que estiver na tela de Níveis).
 db.exec(`INSERT OR IGNORE INTO nivel_permissoes (nivel_id, modulo, pode_ver)

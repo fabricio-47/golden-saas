@@ -4,42 +4,68 @@ const crypto = require('node:crypto');
 const { db, hashPassword } = require('./db');
 const { parseCookies } = require('./utils');
 
-// In-memory session store: sessionId -> { userId, email, name, csrfToken, expiresAt }
-const sessions = new Map();
+// Sessões gravadas no banco (tabela auth_sessoes): sobrevivem a deploy e a
+// reinício do servidor. O cookie guarda o id; o banco guarda só o hash dele.
+// Os dados do usuário (nível, loja, ativo) são lidos a cada requisição, então
+// desativar um usuário ou mudar o nível vale na hora.
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000; // 8 horas
 
-function createSession(user) {
+function hashId(sessionId) {
+  return crypto.createHash('sha256').update(String(sessionId)).digest('hex');
+}
+
+function createSession(user, opts = {}) {
   const sessionId = crypto.randomBytes(24).toString('hex');
   const csrfToken = crypto.randomBytes(16).toString('hex');
-  sessions.set(sessionId, {
-    userId: user.id,
-    email: user.email,
-    name: user.name,
-    role: user.role,
-    nivel_id: user.nivel_id,
-    loja_id: user.loja_id,
-    pode_ver_outras_lojas: user.pode_ver_outras_lojas,
-    csrfToken,
-    expiresAt: Date.now() + SESSION_TTL_MS,
-  });
+  db.prepare('DELETE FROM auth_sessoes WHERE expira_em < ?').run(Date.now());
+  db.prepare('INSERT INTO auth_sessoes (id_hash, user_id, csrf_token, trocar_senha, expira_em) VALUES (?, ?, ?, ?, ?)').run(
+    hashId(sessionId), user.id, csrfToken, opts.trocarSenha ? 1 : 0, Date.now() + SESSION_TTL_MS
+  );
   return sessionId;
 }
 
 function destroySession(sessionId) {
-  sessions.delete(sessionId);
+  db.prepare('DELETE FROM auth_sessoes WHERE id_hash = ?').run(hashId(sessionId));
+}
+
+// Encerra as outras sessões do usuário (ex.: depois de trocar a senha).
+function destroyOtherSessions(userId, keepSessionId) {
+  db.prepare('DELETE FROM auth_sessoes WHERE user_id = ? AND id_hash != ?').run(userId, hashId(keepSessionId || ''));
+}
+
+function setTrocarSenha(sessionId, flag) {
+  db.prepare('UPDATE auth_sessoes SET trocar_senha = ? WHERE id_hash = ?').run(flag ? 1 : 0, hashId(sessionId));
 }
 
 function getSession(req) {
   const cookies = parseCookies(req);
   const sessionId = cookies.golden_session;
   if (!sessionId) return null;
-  const session = sessions.get(sessionId);
-  if (!session) return null;
-  if (session.expiresAt < Date.now()) {
-    sessions.delete(sessionId);
+  const row = db
+    .prepare(
+      `SELECT s.csrf_token, s.trocar_senha, s.expira_em, u.id AS user_id, u.email, u.name, u.role, u.nivel_id, u.loja_id,
+              u.pode_ver_outras_lojas, u.ativo
+       FROM auth_sessoes s JOIN users u ON u.id = s.user_id WHERE s.id_hash = ?`
+    )
+    .get(hashId(sessionId));
+  if (!row) return null;
+  if (row.expira_em < Date.now() || !row.ativo) {
+    destroySession(sessionId);
     return null;
   }
-  return { sessionId, ...session };
+  return {
+    sessionId,
+    userId: row.user_id,
+    email: row.email,
+    name: row.name,
+    role: row.role,
+    nivel_id: row.nivel_id,
+    loja_id: row.loja_id,
+    pode_ver_outras_lojas: row.pode_ver_outras_lojas,
+    csrfToken: row.csrf_token,
+    trocarSenha: !!row.trocar_senha,
+    expiresAt: row.expira_em,
+  };
 }
 
 function verifyPassword(email, password) {
@@ -64,6 +90,8 @@ function clearSessionCookie(res) {
 module.exports = {
   createSession,
   destroySession,
+  destroyOtherSessions,
+  setTrocarSenha,
   getSession,
   verifyPassword,
   setSessionCookie,

@@ -221,6 +221,7 @@ function renderContrato(corpo, vars) {
 async function handleLocacaoPro(ctx) {
   const { req, res, url, pathname, method, body, user, session, h } = ctx;
   const { send, redirect, setFlash, takeFlash, hasManagementAccess, forbidden, notFound, matchRoute, enviarCsv, locacaoAtiva } = h;
+  const caixa = h.caixa || null;
 
   const ehLocacao =
     pathname === '/locacao' || pathname === '/locacoes' || pathname.startsWith('/locacoes/') || pathname.startsWith('/frota') || pathname.startsWith('/parcelas/');
@@ -678,8 +679,20 @@ async function handleLocacaoPro(ctx) {
     if (!ger) return done(() => forbidden(res));
     const pc = db.prepare('SELECT * FROM locacao_parcelas WHERE id=?').get(m.id);
     if (!pc) return done(() => notFound(res));
+    const voltarPara = () => {
+      const v0 = String(body.voltar || '');
+      return v0 === 'cobranca' ? '/frota/cobranca' : v0 === 'agenda' ? '/frota/agenda-cobranca' : v0.startsWith('loc') ? `/locacoes/${int(v0.slice(3))}` : v0 === 'painel' ? '/locacao' : '/frota';
+    };
     if (m.acao === 'pagar') {
-      db.prepare('UPDATE locacao_parcelas SET pago=1, data_pagamento=?, forma_pagamento=? WHERE id=?').run(hoje(), txt(body.forma_pagamento), m.id);
+      if (pc.pago) { erro('Esta parcela já está paga.'); return done(() => redirect(res, voltarPara())); }
+      const formaPg = txt(body.forma_pagamento);
+      // Dinheiro no balcão entra no caixa aberto do operador (quando o caixa está ligado).
+      if (caixa && String(formaPg || '').toLowerCase() === 'dinheiro' && Number(pc.valor) > 0) {
+        const cli = db.prepare('SELECT c.nome FROM locacoes l LEFT JOIN clientes c ON c.id = l.cliente_id WHERE l.id = ?').get(pc.locacao_id) || {};
+        const r = caixa.caixaEntradaAvulsa({ user, valor: Number(pc.valor), descricao: `Locação #${pc.locacao_id} parcela ${pc.numero}${cli.nome ? ' — ' + cli.nome : ''}`, parcelaId: pc.id });
+        if (!r.ok) { erro(r.erro + ' A parcela não foi baixada.'); return done(() => redirect(res, voltarPara())); }
+      }
+      db.prepare('UPDATE locacao_parcelas SET pago=1, data_pagamento=?, forma_pagamento=? WHERE id=?').run(hoje(), formaPg, m.id);
       const loc = db.prepare('SELECT * FROM locacoes WHERE id=?').get(pc.locacao_id);
       const falta = db.prepare('SELECT COUNT(*) c FROM locacao_parcelas WHERE locacao_id=? AND pago=0').get(pc.locacao_id).c;
       let extra = '';
@@ -698,6 +711,10 @@ async function handleLocacaoPro(ctx) {
       }
       ok('Parcela recebida.' + extra);
     } else {
+      if (caixa) {
+        const r = caixa.caixaEstornoParcela(pc.id);
+        if (!r.ok) { erro(r.erro); return done(() => redirect(res, voltarPara())); }
+      }
       db.prepare('UPDATE locacao_parcelas SET pago=0, data_pagamento=NULL, forma_pagamento=NULL WHERE id=?').run(m.id);
       ok('Pagamento da parcela desfeito.');
     }
@@ -725,6 +742,10 @@ async function handleLocacaoPro(ctx) {
     if (!pc) return done(() => notFound(res));
     const novoValor = num(body.valor);
     if (novoValor === null || novoValor < 0) { erro('Valor inválido.'); return done(() => redirect(res, `/locacoes/${pc.locacao_id}`)); }
+    if (caixa && caixa.parcelaNoCaixa(pc.id) && Math.round(novoValor * 100) !== Math.round(Number(pc.valor) * 100)) {
+      erro('Esta parcela foi recebida em dinheiro e entrou no caixa — o valor não pode ser editado. Estorne (com o caixa aberto) e receba de novo.');
+      return done(() => redirect(res, `/locacoes/${pc.locacao_id}`));
+    }
     const novaData = txt(body.data_pagamento) || pc.data_pagamento;
     db.prepare('UPDATE locacao_parcelas SET valor=?, data_pagamento=? WHERE id=?').run(novoValor, novaData, m.id);
     ok('Recebimento atualizado (valor/data).');

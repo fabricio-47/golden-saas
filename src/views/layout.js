@@ -498,6 +498,7 @@ function layout({ title, activeNav, user, flash, children }) {
         <button type="button" onclick="location.reload()" title="Recarregar a tela e pegar os dados mais novos" style="width:100%;margin-bottom:10px;padding:8px;background:rgba(255,255,255,0.08);color:#fff;border:1px solid rgba(255,255,255,0.18);border-radius:6px;cursor:pointer;font-size:13px;font-weight:600;">&#128260; Atualizar</button>
         <div class="sidebar-user">${escapeHtml(user ? user.name : '')}</div>
         ${roleLabelHtml}
+        <a href="/minha-senha" class="btn-logout" style="display:block;margin-bottom:4px;text-decoration:none;">Minha senha</a>
         <form method="POST" action="/logout"><button class="btn-logout" style="background:none;border:none;cursor:pointer;padding:0;">Sair</button></form>
         <div class="sidebar-version">Golden SaaS v${escapeHtml(APP_VERSION)}</div>
       </div>

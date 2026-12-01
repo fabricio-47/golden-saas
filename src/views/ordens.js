@@ -1,6 +1,7 @@
 'use strict';
 
 const { layout } = require('./layout');
+const { baixaPagamentoCard } = require('./vendas');
 const { escapeHtml, formatDate, formatDateOnly, formatMoney } = require('../utils');
 const { LOGO_DATA_URI } = require('../assets/logo');
 
@@ -616,7 +617,25 @@ function servicosOsSection(osId, osServicos, servicosDisponiveis, csrfToken) {
       </div>`;
 }
 
-function ordemShowPage({ user, flash, os, midiasChecklist, midiasServico, osPecas, pecasDisponiveis, osServicos, servicosDisponiveis, csrfToken, podeAlterar = true }) {
+// Recebimento da O.S.: mostra o que foi pago ou o formulário de baixa.
+function recebimentoOsSection(os, osPagamentos, caixaInfo, senhaCaixaConfig, totalOS, csrfToken) {
+  if (os.pago_em) {
+    const linhas = (osPagamentos || [])
+      .map((p) => `${escapeHtml(FORMA_PAGAMENTO_LABELS[p.forma] || p.forma)}${p.forma === 'credito' && p.parcelas > 1 ? ` (${p.parcelas}x)` : ''} ${formatMoney(p.valor)}`)
+      .join(' + ');
+    const comp = os.comprovante_caminho ? ` · <a class="link-btn" href="/uploads/${escapeHtml(os.comprovante_caminho)}" target="_blank" rel="noopener">ver comprovante</a>` : '';
+    return `<div class="flash flash-success">Pagamento recebido em ${formatDate(os.pago_em)}${linhas ? ': ' + linhas : ''}${Number(os.troco) > 0 ? ` (troco ${formatMoney(os.troco)})` : ''}${os.caixa_sessao_id ? ` · caixa #${os.caixa_sessao_id}` : ''}${comp}</div>`;
+  }
+  if (!os.ativo || os.status === 'orcamento' || !(Number(totalOS) > 0)) return '';
+  const prefill = (osPagamentos || []).length
+    ? osPagamentos
+    : ['dinheiro', 'pix', 'debito', 'credito'].includes(os.forma_pagamento)
+    ? [{ forma: os.forma_pagamento, valor: totalOS, parcelas: os.forma_pagamento === 'credito' ? os.parcelas || 1 : null }]
+    : [];
+  return baixaPagamentoCard({ action: `/os/${os.id}/receber`, total: totalOS, pagamentos: prefill, csrfToken, senhaCaixaConfig, caixaInfo, oQue: 'os' });
+}
+
+function ordemShowPage({ user, flash, os, midiasChecklist, midiasServico, osPecas, pecasDisponiveis, osServicos, servicosDisponiveis, csrfToken, podeAlterar = true, osPagamentos = [], caixaInfo = { modo: false }, senhaCaixaConfig = false, totalOS = 0 }) {
   const checklist = os.checklist_json ? JSON.parse(os.checklist_json) : [];
   const checklistRows = checklist
     .map(
@@ -682,6 +701,8 @@ function ordemShowPage({ user, flash, os, midiasChecklist, midiasServico, osPeca
           <div class="item"><div class="muted">Pagamento</div><div style="font-size:18px;font-weight:600;">${formaPagamentoLabel(os)}</div></div>
         </div>
       </div>
+
+      ${recebimentoOsSection(os, osPagamentos, caixaInfo, senhaCaixaConfig, totalOS, csrfToken)}
 
       ${pecasOsSection(os.id, osPecas, pecasDisponiveis, csrfToken)}
 
