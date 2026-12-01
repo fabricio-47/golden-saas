@@ -715,7 +715,117 @@ function vendaItensSection(venda, itens, pecasDisponiveis, servicosDisponiveis, 
       </div>`;
 }
 
-function vendaShowPage({ user, flash, venda, itens, pecasDisponiveis, servicosDisponiveis, csrfToken, configFiscal, pagamentos, podeAlterar = true, senhaCaixaConfig = false, vendedores = [] }) {
+// Formulário de baixa: o caixa confirma COMO o cliente pagou (forma e valor de
+// cada parte). A soma precisa bater com o total; troco só sai do dinheiro.
+function baixaVendaCard(venda, pagamentos, csrfToken, senhaCaixaConfig, caixaInfo) {
+  const info = caixaInfo || { modo: false };
+  if (info.modo) {
+    if (!info.podeCaixa) {
+      return `<div class="card" style="border-left:4px solid #8a6d1f;"><h2 style="margin-top:0;">Aguardando o caixa</h2>
+        <p class="muted" style="margin:0;">Seu usuário não opera o caixa. A baixa desta venda é feita por quem está com o caixa aberto.</p></div>`;
+    }
+    if (!info.temLoja) {
+      return `<div class="card" style="border-left:4px solid #a1352a;"><h2 style="margin-top:0;">Venda sem loja</h2>
+        <p class="muted" style="margin:0;">Esta venda está como "Geral". Com o caixa por loja ligado, a baixa precisa ser numa loja — refaça a venda escolhendo a loja.</p></div>`;
+    }
+    if (!info.sessao) {
+      return `<div class="card" style="border-left:4px solid #a1352a;"><h2 style="margin-top:0;">Caixa fechado</h2>
+        <p class="muted" style="margin-top:-4px;">Você não tem caixa aberto na loja desta venda.</p>
+        <a class="btn" href="/caixa">Abrir caixa</a></div>`;
+    }
+  }
+  const inicial = JSON.stringify(
+    (pagamentos || []).map((p) => ({ forma: p.forma, valor: Number(p.valor) || 0, parcelas: p.parcelas || null }))
+  ).replace(/</g, '\\u003c');
+  const total = Number(venda.valor_total) || 0;
+  return `
+        <div class="card" style="border-left:4px solid #8a6d1f;">
+          <h2 style="margin-top:0;">Dar baixa (confirmar pagamento)</h2>
+          <p class="muted" style="margin-top:-4px;">${info.modo ? `Entra no seu caixa #${info.sessao.id}.` : 'Só o caixa confirma, depois que o dinheiro entrou na conta da empresa.'} Informe como o cliente pagou — a soma precisa fechar com o total (${formatMoney(total)}). Troco só sai do dinheiro.</p>
+          <form method="POST" action="/vendas/${venda.id}/finalizar" enctype="multipart/form-data" onsubmit="return bxValida();">
+            <input type="hidden" name="csrf" value="${csrfToken}">
+            <div class="form-grid">
+              <div class="field"><label for="bx_forma">Forma</label>
+                <select id="bx_forma" onchange="bxToggle()">
+                  <option value="dinheiro">Dinheiro</option>
+                  <option value="pix">Pix</option>
+                  <option value="debito">Cartão de débito</option>
+                  <option value="credito">Cartão de crédito</option>
+                </select>
+              </div>
+              <div class="field"><label for="bx_valor">Valor (R$)</label><input type="number" id="bx_valor" min="0" step="0.01" placeholder="0,00"></div>
+              <div class="field" id="bx_campo_parcelas" style="display:none;"><label for="bx_parcelas">Parcelas</label><input type="number" id="bx_parcelas" min="1" max="24" value="1"></div>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="bxAdd()">+ Adicionar pagamento</button>
+            <table style="margin-top:6px;">
+              <thead><tr><th>Forma</th><th style="text-align:right;">Valor</th><th></th></tr></thead>
+              <tbody id="bx_corpo"></tbody>
+            </table>
+            <p id="bx_resumo" style="margin:8px 0;"></p>
+            <input type="hidden" name="pagamentos_json" id="bx_json" value="[]">
+            <div class="form-grid">
+              ${!info.modo && senhaCaixaConfig ? `<div class="field"><label for="senha_caixa">Senha do caixa</label><input type="password" id="senha_caixa" name="senha_caixa" required autocomplete="off"></div>` : ''}
+              <div class="field" id="bx_campo_comp" style="display:none;"><label for="comprovante">Comprovante do pix/cartão (obrigatório — PDF/foto)</label><input type="file" id="comprovante" name="comprovante" accept="image/*,application/pdf"></div>
+            </div>
+            <button class="btn" type="submit">✔ Dar baixa</button>
+          </form>
+          ${!info.modo && !senhaCaixaConfig ? '<p class="muted" style="margin-top:8px;">Dica: em <a class="link-btn" href="/configuracoes/caixa">Configurações &gt; Caixa</a> dá pra exigir senha ou ligar a abertura/fechamento de caixa.</p>' : ''}
+          <script>
+            (function () {
+              var TOTAL = ${Math.round(total * 100)};
+              var LABELS = { dinheiro: 'Dinheiro', pix: 'Pix', debito: 'Cartão de débito', credito: 'Cartão de crédito' };
+              var itens = ${inicial};
+              function money(c) { return 'R$ ' + (c / 100).toFixed(2).replace('.', ',').replace(/\\B(?=(\\d{3})+(?!\\d))/g, '.'); }
+              function cent(v) { return Math.round((Number(v) || 0) * 100); }
+              function calc() {
+                var pago = 0, din = 0;
+                itens.forEach(function (it) { pago += cent(it.valor); if (it.forma === 'dinheiro') din += cent(it.valor); });
+                return { pago: pago, din: din, troco: pago - TOTAL };
+              }
+              function render() {
+                var corpo = document.getElementById('bx_corpo');
+                corpo.innerHTML = itens.length ? itens.map(function (it, i) {
+                  var l = LABELS[it.forma] || it.forma;
+                  if (it.forma === 'credito' && it.parcelas > 1) l += ' (' + it.parcelas + 'x)';
+                  return '<tr><td>' + l + '</td><td style="text-align:right;">' + money(cent(it.valor)) + '</td><td style="text-align:right;"><button type="button" class="btn btn-sm btn-danger" onclick="bxRemover(' + i + ')">Remover</button></td></tr>';
+                }).join('') : '<tr><td colspan="3" class="muted">Nenhum pagamento lançado.</td></tr>';
+                document.getElementById('bx_json').value = JSON.stringify(itens);
+                var c = calc(), el = document.getElementById('bx_resumo');
+                if (c.troco < 0) el.innerHTML = '<span style="color:#a1352a;">Falta <strong>' + money(-c.troco) + '</strong>.</span>';
+                else if (c.troco === 0) el.innerHTML = '<span style="color:#1f6b3a;font-weight:600;">Pagamento bate com o total.</span>';
+                else if (c.troco <= c.din) el.innerHTML = '<span style="color:#8a6d00;font-weight:600;">Troco: ' + money(c.troco) + '</span>';
+                else el.innerHTML = '<span style="color:#a1352a;">Passou ' + money(c.troco) + ' do total sem dinheiro pra dar troco — corrija.</span>';
+                var dig = itens.some(function (it) { return it.forma !== 'dinheiro'; });
+                document.getElementById('bx_campo_comp').style.display = dig ? '' : 'none';
+                document.getElementById('comprovante').required = dig;
+              }
+              window.bxToggle = function () {
+                document.getElementById('bx_campo_parcelas').style.display = document.getElementById('bx_forma').value === 'credito' ? '' : 'none';
+              };
+              window.bxAdd = function () {
+                var forma = document.getElementById('bx_forma').value;
+                var valor = parseFloat(document.getElementById('bx_valor').value);
+                if (isNaN(valor) || valor <= 0) { var falta = TOTAL - calc().pago; if (falta > 0) valor = falta / 100; else { alert('Informe o valor.'); return; } }
+                var parcelas = forma === 'credito' ? (parseInt(document.getElementById('bx_parcelas').value, 10) || 1) : null;
+                itens.push({ forma: forma, valor: Math.round(valor * 100) / 100, parcelas: parcelas });
+                document.getElementById('bx_valor').value = '';
+                render();
+              };
+              window.bxRemover = function (i) { itens.splice(i, 1); render(); };
+              window.bxValida = function () {
+                var c = calc();
+                if (!itens.length) { alert('Lance como o cliente pagou.'); return false; }
+                if (c.troco < 0) { alert('Falta ' + money(-c.troco) + ' pra fechar o total.'); return false; }
+                if (c.troco > c.din) { alert('Os valores passam do total e não há dinheiro pra troco. Corrija.'); return false; }
+                return confirm('Dar baixa nesta venda?' + (c.troco > 0 ? ' Troco: ' + money(c.troco) + '.' : '') + ' Depois não dá pra alterar.');
+              };
+              render();
+            })();
+          </script>
+        </div>`;
+}
+
+function vendaShowPage({ user, flash, venda, itens, pecasDisponiveis, servicosDisponiveis, csrfToken, configFiscal, pagamentos, podeAlterar = true, senhaCaixaConfig = false, vendedores = [], caixaInfo = { modo: false } }) {
   return layout({
     title: venda.numero,
     activeNav: 'vendas',
@@ -784,21 +894,7 @@ function vendaShowPage({ user, flash, venda, itens, pecasDisponiveis, servicosDi
           return '<div class="flash flash-error">Venda cancelada — os itens voltaram pro estoque.</div>';
         }
         if (venda.status !== 'aberta' || !itens.length) return '';
-        const temDigital = (pagamentos || []).some((p) => ['pix', 'debito', 'credito'].includes(p.forma));
-        return `
-        <div class="card" style="border-left:4px solid #8a6d1f;">
-          <h2 style="margin-top:0;">Dar baixa (confirmar pagamento)</h2>
-          <p class="muted" style="margin-top:-4px;">Só o caixa confirma, depois que o dinheiro entrou na conta da empresa${temDigital ? ' — anexando o comprovante' : ''}.</p>
-          <form method="POST" action="/vendas/${venda.id}/finalizar" enctype="multipart/form-data" onsubmit="return confirm('Dar baixa nesta venda? Isso confirma que o pagamento foi recebido. Depois não dá pra alterar os itens.');">
-            <input type="hidden" name="csrf" value="${csrfToken}">
-            <div class="form-grid">
-              ${senhaCaixaConfig ? `<div class="field"><label for="senha_caixa">Senha do caixa</label><input type="password" id="senha_caixa" name="senha_caixa" required autocomplete="off"></div>` : ''}
-              ${temDigital ? `<div class="field"><label for="comprovante">Comprovante do pagamento (obrigatório — PDF/foto)</label><input type="file" id="comprovante" name="comprovante" accept="image/*,application/pdf" required></div>` : ''}
-            </div>
-            <button class="btn" type="submit">✔ Dar baixa</button>
-          </form>
-          ${!senhaCaixaConfig ? '<p class="muted" style="margin-top:8px;">Dica: defina a <a class="link-btn" href="/configuracoes/caixa">senha do caixa</a> em Configurações para exigir senha na baixa.</p>' : ''}
-        </div>`;
+        return baixaVendaCard(venda, pagamentos, csrfToken, senhaCaixaConfig, caixaInfo);
       })()}
 
       <div class="stat-grid">

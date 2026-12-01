@@ -111,6 +111,7 @@ const { runAutoBackup, buildFullBackupZip, readState: readBackupState } = requir
 const { configFiscalPage } = require('./src/views/configuracoesFiscais');
 const { configCaixaPage } = require('./src/views/configuracoesCaixa');
 const { caixaEspeciePage } = require('./src/views/caixaEspecie');
+const { caixaPage, caixaSessaoPage, caixaRelatorioPage } = require('./src/views/caixa');
 const focus = require('./src/focus');
 
 const PORT = process.env.PORT || 3000;
@@ -258,6 +259,196 @@ function registrarEntradaCaixa(valor, vendaId, descricao, usuarioId) {
   if (!valor || valor <= 0) return;
   db.prepare("INSERT INTO caixa_movimentos (tipo, valor, venda_id, descricao, usuario_id) VALUES ('entrada', ?, ?, ?, ?)")
     .run(valor, vendaId || null, descricao || null, usuarioId || null);
+}
+
+// ---------------- Abertura / fechamento de caixa (sessões) ----------------
+const FORMAS_CAIXA = ['dinheiro', 'pix', 'debito', 'credito'];
+function caixaSessaoAtivo() {
+  return Number(getConfigGeral().caixa_sessao_ativo) === 1;
+}
+function caixaLimiteDiferenca() {
+  const v = Number(getConfigGeral().caixa_limite_diferenca);
+  return isFinite(v) && v >= 0 ? v : 10;
+}
+// Com sessões de caixa ligadas, quem dá baixa é o operador logado (com o caixa
+// aberto) — a senha única do caixa deixa de ser usada.
+function senhaCaixaExigida() {
+  return senhaCaixaConfigurada() && !caixaSessaoAtivo();
+}
+function centavos(v) {
+  return Math.round((Number(v) || 0) * 100);
+}
+function sessaoCaixaAberta(userId, lojaId) {
+  if (!userId || !lojaId) return null;
+  return db
+    .prepare("SELECT * FROM caixa_sessoes WHERE operador_id = ? AND loja_id = ? AND status = 'aberto' ORDER BY id DESC LIMIT 1")
+    .get(userId, lojaId) || null;
+}
+function sessoesAbertasDoUsuario(userId) {
+  return db
+    .prepare(
+      `SELECT s.*, l.nome AS loja_nome FROM caixa_sessoes s LEFT JOIN lojas l ON l.id = s.loja_id
+       WHERE s.operador_id = ? AND s.status = 'aberto' ORDER BY s.id ASC`
+    )
+    .all(userId);
+}
+// Sessão fechada com diferença acima do limite e sem justificativa: o operador
+// precisa justificar antes de abrir outro caixa.
+function sessaoPendenteJustificativa(userId) {
+  const limite = centavos(caixaLimiteDiferenca());
+  const fechadas = db
+    .prepare("SELECT * FROM caixa_sessoes WHERE operador_id = ? AND status = 'fechado' AND (justificativa IS NULL OR justificativa = '') ORDER BY id DESC LIMIT 20")
+    .all(userId);
+  return fechadas.find((s) => maiorDiferencaSessao(s) > limite) || null;
+}
+function maiorDiferencaSessao(s) {
+  return Math.max(
+    ...FORMAS_CAIXA.map((f) => Math.abs(centavos(s['cont_' + f]) - centavos(s['esp_' + f])))
+  );
+}
+// Valor esperado na gaveta/maquininha para cada forma de pagamento da sessão.
+function esperadoSessaoCaixa(sessao) {
+  const porForma = db
+    .prepare(
+      `SELECT p.forma, COALESCE(SUM(p.valor), 0) AS total FROM venda_pagamentos p
+       JOIN vendas v ON v.id = p.venda_id
+       WHERE v.caixa_sessao_id = ? AND v.status = 'concluida' GROUP BY p.forma`
+    )
+    .all(sessao.id);
+  const tot = { dinheiro: 0, pix: 0, debito: 0, credito: 0 };
+  for (const r of porForma) if (Object.prototype.hasOwnProperty.call(tot, r.forma)) tot[r.forma] = r.total;
+  const vendasInfo = db
+    .prepare("SELECT COUNT(*) AS qtd, COALESCE(SUM(troco), 0) AS troco FROM vendas WHERE caixa_sessao_id = ? AND status = 'concluida'")
+    .get(sessao.id);
+  const mov = db
+    .prepare(
+      `SELECT COALESCE(SUM(CASE WHEN tipo = 'suprimento' THEN valor ELSE 0 END), 0) AS suprimentos,
+              COALESCE(SUM(CASE WHEN tipo = 'sangria' THEN valor ELSE 0 END), 0) AS sangrias
+       FROM caixa_movimentos WHERE sessao_id = ?`
+    )
+    .get(sessao.id);
+  const dinheiro = (Number(sessao.fundo_troco) || 0) + tot.dinheiro - vendasInfo.troco + mov.suprimentos - mov.sangrias;
+  return {
+    dinheiro: Math.round(dinheiro * 100) / 100,
+    pix: tot.pix,
+    debito: tot.debito,
+    credito: tot.credito,
+    vendasDinheiro: tot.dinheiro,
+    troco: vendasInfo.troco,
+    qtdVendas: vendasInfo.qtd,
+    suprimentos: mov.suprimentos,
+    sangrias: mov.sangrias,
+  };
+}
+// Lê a lista de pagamentos informada no formulário (mesmo formato da tela de venda).
+function parsePagamentosForm(raw) {
+  let lista = [];
+  try {
+    lista = JSON.parse(raw || '[]');
+  } catch (_e) {
+    lista = [];
+  }
+  return (Array.isArray(lista) ? lista : [])
+    .filter((p) => p && FORMAS_CAIXA.includes(p.forma) && Number(p.valor) > 0)
+    .map((p) => ({
+      forma: p.forma,
+      valor: Math.round(Number(p.valor) * 100) / 100,
+      parcelas: p.forma === 'credito' ? Math.max(1, parseInt(p.parcelas, 10) || 1) : null,
+    }));
+}
+// Situação do caixa para a tela da venda (mostra se dá pra dar baixa e onde).
+function caixaInfoParaVenda(user, venda) {
+  if (!caixaSessaoAtivo()) return { modo: false };
+  return {
+    modo: true,
+    podeCaixa: userCanAccessModulo(user, 'caixa'),
+    temLoja: !!venda.loja_id,
+    sessao: venda.loja_id ? sessaoCaixaAberta(user.id, venda.loja_id) : null,
+  };
+}
+// Dá baixa (confirma o recebimento) numa venda. Regras únicas para o
+// "Criar e receber" e para o botão "Dar baixa" da tela da venda.
+// pagamentosNovos: lista informada na baixa (substitui a da venda) ou null.
+function darBaixaVenda({ venda, user, body, files, pagamentosNovos }) {
+  let sessao = null;
+  if (caixaSessaoAtivo()) {
+    if (!userCanAccessModulo(user, 'caixa')) {
+      return { ok: false, erro: 'Seu usuário não tem permissão de caixa. Peça para quem opera o caixa dar a baixa.' };
+    }
+    if (!venda.loja_id) {
+      return { ok: false, erro: 'Esta venda está sem loja ("Geral"). Com o caixa por loja ligado, a baixa precisa ser feita numa loja.' };
+    }
+    sessao = sessaoCaixaAberta(user.id, venda.loja_id);
+    if (!sessao) {
+      return { ok: false, erro: 'Você não tem caixa aberto nesta loja. Abra o caixa em Financeiro > Abrir/fechar caixa antes de dar baixa.' };
+    }
+  } else if (senhaCaixaConfigurada() && !validarSenhaCaixa(body.senha_caixa)) {
+    return { ok: false, erro: 'Senha do caixa incorreta. A baixa não foi feita.' };
+  }
+
+  const pagamentos =
+    pagamentosNovos && pagamentosNovos.length
+      ? pagamentosNovos
+      : db.prepare('SELECT * FROM venda_pagamentos WHERE venda_id = ?').all(venda.id);
+  if (!pagamentos.length) {
+    return { ok: false, erro: 'Informe como o cliente pagou (forma e valor) antes de dar baixa.' };
+  }
+  const totalC = centavos(venda.valor_total);
+  const pagoC = pagamentos.reduce((s, p) => s + centavos(p.valor), 0);
+  const dinheiroC = pagamentos.filter((p) => p.forma === 'dinheiro').reduce((s, p) => s + centavos(p.valor), 0);
+  if (pagoC < totalC) {
+    return { ok: false, erro: `Os pagamentos somam ${formatMoney(pagoC / 100)}, mas a venda é de ${formatMoney(totalC / 100)}. Falta ${formatMoney((totalC - pagoC) / 100)}.` };
+  }
+  const trocoC = pagoC - totalC;
+  if (trocoC > dinheiroC) {
+    return { ok: false, erro: `Os pagamentos passam do total em ${formatMoney(trocoC / 100)}. Só dá troco de dinheiro — corrija os valores de pix/cartão.` };
+  }
+
+  const temDigital = pagamentos.some((p) => ['pix', 'debito', 'credito'].includes(p.forma));
+  let compSaved = null;
+  if (temDigital) {
+    const compFile = (files || []).find((f) => f.fieldName === 'comprovante' && f.data && f.data.length > 0);
+    if (!compFile) {
+      return { ok: false, erro: 'Esta venda tem pagamento digital (pix/cartão). Anexe o comprovante do pagamento na conta da empresa para dar baixa.' };
+    }
+    compSaved = saveReceiptFile('venda', venda.id, compFile);
+    if (!compSaved) return { ok: false, erro: 'Comprovante inválido. Envie um PDF, JPG ou PNG.' };
+  }
+
+  db.exec('BEGIN');
+  try {
+    if (pagamentosNovos && pagamentosNovos.length) {
+      db.prepare('DELETE FROM venda_pagamentos WHERE venda_id = ?').run(venda.id);
+      const insPg = db.prepare('INSERT INTO venda_pagamentos (venda_id, forma, valor, parcelas) VALUES (?, ?, ?, ?)');
+      for (const p of pagamentosNovos) insPg.run(venda.id, p.forma, p.valor, p.parcelas);
+    }
+    const formaResumo = pagamentos.length === 1 ? pagamentos[0].forma : 'misto';
+    const parcelasResumo = pagamentos.length === 1 ? pagamentos[0].parcelas || null : null;
+    db.prepare(
+      `UPDATE vendas SET status = 'concluida', finalizada_at = datetime('now'), forma_pagamento = ?, parcelas = ?,
+         troco = ?, caixa_sessao_id = ?, baixa_por = ? WHERE id = ?`
+    ).run(formaResumo, parcelasResumo, trocoC ? trocoC / 100 : null, sessao ? sessao.id : null, user.id, venda.id);
+    if (compSaved) {
+      db.prepare('UPDATE vendas SET comprovante_caminho = ?, comprovante_nome = ? WHERE id = ?').run(compSaved.caminho_arquivo, compSaved.nome_arquivo, venda.id);
+    }
+    // Dinheiro que fica na empresa (já descontado o troco) entra no "Caixa em espécie".
+    const dinheiroLiquido = (dinheiroC - trocoC) / 100;
+    if (dinheiroLiquido > 0) {
+      db.prepare("INSERT INTO caixa_movimentos (tipo, valor, venda_id, descricao, usuario_id, sessao_id, loja_id) VALUES ('entrada', ?, ?, ?, ?, ?, ?)")
+        .run(dinheiroLiquido, venda.id, `Venda ${venda.numero}`, user.id, sessao ? sessao.id : null, venda.loja_id || null);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
+  const vendaAtualizada = db.prepare('SELECT * FROM vendas WHERE id = ?').get(venda.id);
+  try {
+    gerarContasReceberDaVenda(vendaAtualizada, user);
+  } catch (err) {
+    console.error('[contas-receber] Falha ao gerar parcelas a partir da Venda:', err);
+  }
+  return { ok: true, troco: trocoC / 100 };
 }
 
 // ---------------- Código de barras (EAN-13) ----------------
@@ -973,6 +1164,7 @@ async function handler(req, res) {
       ['/contas-pagar', 'financeiro'],
       ['/contas-receber', 'financeiro'],
       ['/financeiro', 'financeiro'],
+      ['/caixa', 'caixa'],
       ['/crm', 'crm'],
       ['/frota', 'locacao'],
       ['/locacao', 'locacao'],
@@ -2715,7 +2907,7 @@ async function handler(req, res) {
     // ---------------- CONTAS A PAGAR ----------------
     // ---------------- FINANCEIRO (resumo consolidado) ----------------
     if (pathname === '/financeiro/caixa-especie' && method === 'GET') {
-      const movimentos = db.prepare('SELECT * FROM caixa_movimentos ORDER BY id DESC LIMIT 200').all();
+      const movimentos = db.prepare("SELECT * FROM caixa_movimentos WHERE tipo IN ('entrada', 'fechamento') ORDER BY id DESC LIMIT 200").all();
       return send(res, 200, caixaEspeciePage({
         user,
         flash: takeFlash(session.sessionId),
@@ -4114,7 +4306,7 @@ async function handler(req, res) {
       return send(res, 200, vendaFormPage({
         user, flash: takeFlash(session.sessionId), clientes, csrfToken: session.csrfToken,
         lojas, lojaFixaNome: canSeeAllLojas(user) ? null : (lojaPropria ? lojaPropria.nome : null),
-        pecasDisponiveis: pecasNovaVenda, senhaCaixaConfig: senhaCaixaConfigurada(),
+        pecasDisponiveis: pecasNovaVenda, senhaCaixaConfig: senhaCaixaExigida(),
       }));
     }
 
@@ -4129,7 +4321,7 @@ async function handler(req, res) {
         : db.prepare('SELECT * FROM pecas WHERE loja_id = ? ORDER BY nome ASC').all(user.loja_id));
 
       if (!body.cliente_id) {
-        return send(res, 400, vendaFormPage({ user, flash: { type: 'error', message: 'Selecione um cliente.' }, clientes, csrfToken: session.csrfToken, lojas, lojaFixaNome, pecasDisponiveis: pecasNovaVenda, senhaCaixaConfig: senhaCaixaConfigurada() }));
+        return send(res, 400, vendaFormPage({ user, flash: { type: 'error', message: 'Selecione um cliente.' }, clientes, csrfToken: session.csrfToken, lojas, lojaFixaNome, pecasDisponiveis: pecasNovaVenda, senhaCaixaConfig: senhaCaixaExigida() }));
       }
       // Pagamentos (misto) vindos da tela única. Deriva a forma/parcelas-resumo
       // que fica na venda (compat + exibição) e guarda cada pagamento à parte.
@@ -4229,37 +4421,11 @@ async function handler(req, res) {
           setFlash(session.sessionId, 'error', `Venda ${numero} criada, mas sem itens — adicione itens para dar baixa.`);
           return redirect(res, `/vendas/${vendaNovaId}`);
         }
-        if (senhaCaixaConfigurada() && !validarSenhaCaixa(body.senha_caixa)) {
-          setFlash(session.sessionId, 'error', `Venda ${numero} criada. Senha do caixa incorreta — confirme o recebimento na tela da venda.`);
+        const vendaParaBaixa = db.prepare('SELECT * FROM vendas WHERE id = ?').get(vendaNovaId);
+        const baixa = darBaixaVenda({ venda: vendaParaBaixa, user, body, files, pagamentosNovos: null });
+        if (!baixa.ok) {
+          setFlash(session.sessionId, 'error', `Venda ${numero} criada, mas a baixa não foi feita: ${baixa.erro}`);
           return redirect(res, `/vendas/${vendaNovaId}`);
-        }
-        const pagamentosBaixa = db.prepare('SELECT * FROM venda_pagamentos WHERE venda_id = ?').all(vendaNovaId);
-        const temDigital = pagamentosBaixa.some((p) => ['pix', 'debito', 'credito'].includes(p.forma));
-        let compSaved = null;
-        if (temDigital) {
-          const compFile = (files || []).find((f) => f.fieldName === 'comprovante' && f.data && f.data.length > 0);
-          if (!compFile) {
-            setFlash(session.sessionId, 'error', `Venda ${numero} criada. Pagamento digital (pix/cartão) precisa de comprovante — anexe na tela da venda para dar baixa.`);
-            return redirect(res, `/vendas/${vendaNovaId}`);
-          }
-          compSaved = saveReceiptFile('venda', vendaNovaId, compFile);
-          if (!compSaved) {
-            setFlash(session.sessionId, 'error', `Venda ${numero} criada, mas o comprovante é inválido (envie PDF, JPG ou PNG) — anexe na tela da venda.`);
-            return redirect(res, `/vendas/${vendaNovaId}`);
-          }
-        }
-        db.prepare("UPDATE vendas SET status='concluida', finalizada_at=datetime('now') WHERE id = ?").run(vendaNovaId);
-        if (compSaved) {
-          db.prepare('UPDATE vendas SET comprovante_caminho = ?, comprovante_nome = ? WHERE id = ?').run(compSaved.caminho_arquivo, compSaved.nome_arquivo, vendaNovaId);
-        }
-        for (const p of pagamentosBaixa) {
-          if (p.forma === 'dinheiro') registrarEntradaCaixa(p.valor, vendaNovaId, `Venda ${numero}`, user.id);
-        }
-        const vendaRecebida = db.prepare('SELECT * FROM vendas WHERE id = ?').get(vendaNovaId);
-        try {
-          gerarContasReceberDaVenda(vendaRecebida, user);
-        } catch (err) {
-          console.error('[contas-receber] Falha ao gerar parcelas a partir da Venda:', err);
         }
         setFlash(
           session.sessionId,
@@ -4301,7 +4467,7 @@ async function handler(req, res) {
       const servicosDisponiveis = db.prepare('SELECT * FROM tipos_servico WHERE ativo = 1 ORDER BY nome ASC').all();
       const pagamentosVenda = db.prepare('SELECT * FROM venda_pagamentos WHERE venda_id = ? ORDER BY id ASC').all(m.id);
       const vendedoresVenda = db.prepare('SELECT id, name FROM users WHERE ativo = 1 ORDER BY name ASC').all();
-      return send(res, 200, vendaShowPage({ user, flash: takeFlash(session.sessionId), venda, itens, pecasDisponiveis, servicosDisponiveis, csrfToken: session.csrfToken, configFiscal: getConfigFiscal(), pagamentos: pagamentosVenda, podeAlterar: podeAlterarExcluir(user), senhaCaixaConfig: senhaCaixaConfigurada(), vendedores: vendedoresVenda }));
+      return send(res, 200, vendaShowPage({ user, flash: takeFlash(session.sessionId), venda, itens, pecasDisponiveis, servicosDisponiveis, csrfToken: session.csrfToken, configFiscal: getConfigFiscal(), pagamentos: pagamentosVenda, podeAlterar: podeAlterarExcluir(user), senhaCaixaConfig: senhaCaixaExigida(), vendedores: vendedoresVenda, caixaInfo: caixaInfoParaVenda(user, venda) }));
     }
 
     if ((m = matchRoute('/vendas/:id/itens', pathname)) && method === 'POST') {
@@ -4442,6 +4608,11 @@ async function handler(req, res) {
       const venda = db.prepare('SELECT * FROM vendas WHERE id = ?').get(m.id);
       if (!venda) return notFound(res);
       if (!canEditLoja(user, venda.loja_id)) return forbidden(res);
+      // Depois da baixa, trocar o vendedor mexe em comissão: só Direção/Gerência.
+      if (venda.status === 'concluida' && !hasManagementAccess(user)) {
+        setFlash(session.sessionId, 'error', 'Venda já recebida: só a Direção/Gerência pode trocar o vendedor.');
+        return redirect(res, `/vendas/${m.id}`);
+      }
       const novoVendedorId = body.vendedor_id ? toIntOrNull(body.vendedor_id) : null;
       if (novoVendedorId !== null) {
         const vOk = db.prepare('SELECT id FROM users WHERE id = ? AND ativo = 1').get(novoVendedorId);
@@ -4484,8 +4655,8 @@ async function handler(req, res) {
       const venda = db.prepare('SELECT * FROM vendas WHERE id = ?').get(m.id);
       if (!venda) return notFound(res);
       if (!canEditLoja(user, venda.loja_id)) return forbidden(res);
-      if (venda.status === 'concluida') {
-        setFlash(session.sessionId, 'error', 'Esta venda já está finalizada.');
+      if (venda.status !== 'aberta') {
+        setFlash(session.sessionId, 'error', venda.status === 'cancelada' ? 'Esta venda está cancelada — não dá pra dar baixa.' : 'Esta venda já está finalizada.');
         return redirect(res, `/vendas/${m.id}`);
       }
       const itemCount = db.prepare('SELECT COUNT(*) c FROM venda_itens WHERE venda_id = ?').get(m.id).c;
@@ -4493,40 +4664,14 @@ async function handler(req, res) {
         setFlash(session.sessionId, 'error', 'Adicione pelo menos um item antes de dar baixa na venda.');
         return redirect(res, `/vendas/${m.id}`);
       }
-      // Dar baixa (confirmar pagamento) exige a senha do caixa, quando houver uma.
-      if (senhaCaixaConfigurada() && !validarSenhaCaixa(body.senha_caixa)) {
-        setFlash(session.sessionId, 'error', 'Senha do caixa incorreta. A baixa não foi feita.');
+      const baixa = darBaixaVenda({ venda, user, body, files, pagamentosNovos: parsePagamentosForm(body.pagamentos_json) });
+      if (!baixa.ok) {
+        setFlash(session.sessionId, 'error', baixa.erro);
         return redirect(res, `/vendas/${m.id}`);
       }
-      // Comprovante obrigatório quando há pagamento digital (pix/cartão).
-      const pagamentosBaixa = db.prepare('SELECT * FROM venda_pagamentos WHERE venda_id = ?').all(m.id);
-      const temDigital = pagamentosBaixa.some((p) => ['pix', 'debito', 'credito'].includes(p.forma));
-      let compSaved = null;
-      if (temDigital) {
-        const compFile = (files || []).find((f) => f.fieldName === 'comprovante' && f.data && f.data.length > 0);
-        if (!compFile) {
-          setFlash(session.sessionId, 'error', 'Esta venda tem pagamento digital (pix/cartão). Anexe o comprovante do pagamento na conta da empresa para dar baixa.');
-          return redirect(res, `/vendas/${m.id}`);
-        }
-        compSaved = saveReceiptFile('venda', m.id, compFile);
-        if (!compSaved) {
-          setFlash(session.sessionId, 'error', 'Comprovante inválido. Envie um PDF, JPG ou PNG.');
-          return redirect(res, `/vendas/${m.id}`);
-        }
-      }
-      db.prepare("UPDATE vendas SET status='concluida', finalizada_at=datetime('now') WHERE id = ?").run(m.id);
-      if (compSaved) {
-        db.prepare('UPDATE vendas SET comprovante_caminho = ?, comprovante_nome = ? WHERE id = ?').run(compSaved.caminho_arquivo, compSaved.nome_arquivo, m.id);
-      }
-      // Pagamentos em dinheiro entram no "Caixa em espécie".
-      for (const p of pagamentosBaixa) {
-        if (p.forma === 'dinheiro') registrarEntradaCaixa(p.valor, m.id, `Venda ${venda.numero}`, user.id);
-      }
-      const vendaAtualizada = db.prepare('SELECT * FROM vendas WHERE id = ?').get(m.id);
-      try {
-        gerarContasReceberDaVenda(vendaAtualizada, user);
-      } catch (err) {
-        console.error('[contas-receber] Falha ao gerar parcelas a partir da Venda:', err);
+      if (baixa.troco > 0) {
+        setFlash(session.sessionId, 'success', `Baixa confirmada — pagamento registrado. Troco: ${formatMoney(baixa.troco)}.`);
+        return redirect(res, `/vendas/${m.id}`);
       }
       setFlash(session.sessionId, 'success', 'Baixa confirmada — pagamento registrado.');
       return redirect(res, `/vendas/${m.id}`);
@@ -4786,6 +4931,213 @@ async function handler(req, res) {
     }
 
     // ---------------- CONFIGURAÇÕES DO CAIXA ----------------
+    // ---------------- CAIXA: abertura, sangria/suprimento, fechamento cego ----------------
+    if (pathname === '/caixa' && method === 'GET') {
+      const lojasCaixa = db.prepare('SELECT * FROM lojas WHERE ativo = 1 ORDER BY nome ASC').all().filter((l) => canEditLoja(user, l.id));
+      const abertas = sessoesAbertasDoUsuario(user.id).map((sx) => {
+        const movs = db.prepare('SELECT * FROM caixa_movimentos WHERE sessao_id = ? AND tipo IN (\'suprimento\', \'sangria\') ORDER BY id ASC').all(sx.id);
+        const qtdVendas = db.prepare("SELECT COUNT(*) c FROM vendas WHERE caixa_sessao_id = ? AND status = 'concluida'").get(sx.id).c;
+        return { ...sx, movimentos: movs, qtdVendas };
+      });
+      const recentes = db
+        .prepare(
+          `SELECT s.*, l.nome AS loja_nome FROM caixa_sessoes s LEFT JOIN lojas l ON l.id = s.loja_id
+           WHERE s.operador_id = ? AND s.status != 'aberto' ORDER BY s.id DESC LIMIT 10`
+        )
+        .all(user.id);
+      return send(res, 200, caixaPage({
+        user,
+        flash: takeFlash(session.sessionId),
+        csrfToken: session.csrfToken,
+        ativo: caixaSessaoAtivo(),
+        lojas: lojasCaixa,
+        abertas,
+        recentes,
+        pendente: sessaoPendenteJustificativa(user.id),
+        limite: caixaLimiteDiferenca(),
+        podeGerir: hasManagementAccess(user),
+      }));
+    }
+
+    if (pathname === '/caixa/abrir' && method === 'POST') {
+      if (!caixaSessaoAtivo()) {
+        setFlash(session.sessionId, 'error', 'A abertura de caixa está desligada. Ligue em Configurações > Caixa.');
+        return redirect(res, '/caixa');
+      }
+      const lojaId = toIntOrNull(body.loja_id);
+      const loja = lojaId ? db.prepare('SELECT * FROM lojas WHERE id = ? AND ativo = 1').get(lojaId) : null;
+      if (!loja || !canEditLoja(user, loja.id)) {
+        setFlash(session.sessionId, 'error', 'Escolha uma loja válida para abrir o caixa.');
+        return redirect(res, '/caixa');
+      }
+      const pend = sessaoPendenteJustificativa(user.id);
+      if (pend) {
+        setFlash(session.sessionId, 'error', `Justifique a diferença do caixa #${pend.id} antes de abrir outro.`);
+        return redirect(res, `/caixa/${pend.id}`);
+      }
+      if (sessaoCaixaAberta(user.id, loja.id)) {
+        setFlash(session.sessionId, 'error', `Você já tem um caixa aberto em ${loja.nome}.`);
+        return redirect(res, '/caixa');
+      }
+      const fundo = Math.max(0, Math.round((toFloatOrNull(body.fundo_troco) || 0) * 100) / 100);
+      db.prepare('INSERT INTO caixa_sessoes (loja_id, operador_id, fundo_troco) VALUES (?, ?, ?)').run(loja.id, user.id, fundo);
+      setFlash(session.sessionId, 'success', `Caixa aberto em ${loja.nome} com fundo de troco de ${formatMoney(fundo)}.`);
+      return redirect(res, '/caixa');
+    }
+
+    if ((m = matchRoute('/caixa/:id/movimento', pathname)) && method === 'POST') {
+      const sx = db.prepare('SELECT * FROM caixa_sessoes WHERE id = ?').get(m.id);
+      if (!sx) return notFound(res);
+      if (sx.operador_id !== user.id || sx.status !== 'aberto') {
+        setFlash(session.sessionId, 'error', 'Só o operador pode lançar no próprio caixa, e só com ele aberto.');
+        return redirect(res, '/caixa');
+      }
+      const tipo = body.tipo === 'suprimento' ? 'suprimento' : body.tipo === 'sangria' ? 'sangria' : null;
+      const valor = Math.round((toFloatOrNull(body.valor) || 0) * 100) / 100;
+      const motivo = (body.motivo || '').trim();
+      if (!tipo || valor <= 0 || !motivo) {
+        setFlash(session.sessionId, 'error', 'Informe o tipo, um valor maior que zero e o motivo.');
+        return redirect(res, '/caixa');
+      }
+      db.prepare('INSERT INTO caixa_movimentos (tipo, valor, descricao, usuario_id, sessao_id, loja_id) VALUES (?, ?, ?, ?, ?, ?)')
+        .run(tipo, valor, motivo, user.id, sx.id, sx.loja_id);
+      setFlash(session.sessionId, 'success', `${tipo === 'sangria' ? 'Sangria registrada' : 'Suprimento registrado'}: ${formatMoney(valor)}.`);
+      return redirect(res, '/caixa');
+    }
+
+    if ((m = matchRoute('/caixa/:id/fechar', pathname)) && method === 'POST') {
+      const sx = db.prepare('SELECT * FROM caixa_sessoes WHERE id = ?').get(m.id);
+      if (!sx) return notFound(res);
+      if (sx.operador_id !== user.id || sx.status !== 'aberto') {
+        setFlash(session.sessionId, 'error', 'Só o operador fecha o próprio caixa, e só se ele estiver aberto.');
+        return redirect(res, '/caixa');
+      }
+      const contado = {};
+      for (const f of FORMAS_CAIXA) {
+        const v = toFloatOrNull(body['cont_' + f]);
+        if (v == null || v < 0) {
+          setFlash(session.sessionId, 'error', 'Preencha a contagem de todas as formas (use 0 quando não houver).');
+          return redirect(res, '/caixa');
+        }
+        contado[f] = Math.round(v * 100) / 100;
+      }
+      const esp = esperadoSessaoCaixa(sx);
+      db.prepare(
+        `UPDATE caixa_sessoes SET status = 'fechado', fechado_em = datetime('now'),
+           esp_dinheiro = ?, esp_pix = ?, esp_debito = ?, esp_credito = ?,
+           cont_dinheiro = ?, cont_pix = ?, cont_debito = ?, cont_credito = ?
+         WHERE id = ? AND status = 'aberto'`
+      ).run(esp.dinheiro, esp.pix, esp.debito, esp.credito, contado.dinheiro, contado.pix, contado.debito, contado.credito, sx.id);
+      const fechada = db.prepare('SELECT * FROM caixa_sessoes WHERE id = ?').get(sx.id);
+      const comDiferenca = maiorDiferencaSessao(fechada) > centavos(caixaLimiteDiferenca());
+      setFlash(
+        session.sessionId,
+        comDiferenca ? 'error' : 'success',
+        comDiferenca ? 'Caixa fechado COM DIFERENÇA acima do limite. Justifique abaixo.' : 'Caixa fechado. Confira o resumo.'
+      );
+      return redirect(res, `/caixa/${sx.id}`);
+    }
+
+    if ((m = matchRoute('/caixa/:id/justificar', pathname)) && method === 'POST') {
+      const sx = db.prepare('SELECT * FROM caixa_sessoes WHERE id = ?').get(m.id);
+      if (!sx) return notFound(res);
+      if (sx.operador_id !== user.id || sx.status !== 'fechado') return forbidden(res);
+      const just = (body.justificativa || '').trim();
+      if (just.length < 5) {
+        setFlash(session.sessionId, 'error', 'Escreva uma justificativa (mínimo 5 caracteres).');
+        return redirect(res, `/caixa/${sx.id}`);
+      }
+      db.prepare('UPDATE caixa_sessoes SET justificativa = ? WHERE id = ?').run(just, sx.id);
+      setFlash(session.sessionId, 'success', 'Justificativa registrada. A conferência fica com a Direção.');
+      return redirect(res, `/caixa/${sx.id}`);
+    }
+
+    if ((m = matchRoute('/caixa/:id/conferir', pathname)) && method === 'POST') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      const sx = db.prepare('SELECT * FROM caixa_sessoes WHERE id = ?').get(m.id);
+      if (!sx) return notFound(res);
+      if (sx.status !== 'fechado') {
+        setFlash(session.sessionId, 'error', 'Só dá pra conferir um caixa fechado (e ainda não conferido).');
+        return redirect(res, `/caixa/${sx.id}`);
+      }
+      if (sx.operador_id === user.id) {
+        setFlash(session.sessionId, 'error', 'Quem operou o caixa não pode conferir o próprio fechamento.');
+        return redirect(res, `/caixa/${sx.id}`);
+      }
+      db.prepare("UPDATE caixa_sessoes SET status = 'conferido', conferido_em = datetime('now'), conferido_por = ?, conferido_obs = ? WHERE id = ?")
+        .run(user.id, (body.obs || '').trim() || null, sx.id);
+      setFlash(session.sessionId, 'success', `Caixa #${sx.id} conferido.`);
+      return redirect(res, `/caixa/${sx.id}`);
+    }
+
+    if (pathname === '/caixa/relatorio' && method === 'GET') {
+      const gestor = hasManagementAccess(user);
+      const de = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('de') || '') ? url.searchParams.get('de') : null;
+      const ate = /^\d{4}-\d{2}-\d{2}$/.test(url.searchParams.get('ate') || '') ? url.searchParams.get('ate') : null;
+      const lojaF = toIntOrNull(url.searchParams.get('loja_id'));
+      const operadorF = gestor ? toIntOrNull(url.searchParams.get('operador_id')) : user.id;
+      const where = [];
+      const params = [];
+      // datas gravadas em UTC (datetime('now')); filtra pelo dia de São Paulo.
+      if (de) { where.push("date(s.aberto_em, '-3 hours') >= ?"); params.push(de); }
+      if (ate) { where.push("date(s.aberto_em, '-3 hours') <= ?"); params.push(ate); }
+      if (lojaF) { where.push('s.loja_id = ?'); params.push(lojaF); }
+      if (operadorF) { where.push('s.operador_id = ?'); params.push(operadorF); }
+      const sessoes = db
+        .prepare(
+          `SELECT s.*, l.nome AS loja_nome, u.name AS operador_nome FROM caixa_sessoes s
+           LEFT JOIN lojas l ON l.id = s.loja_id LEFT JOIN users u ON u.id = s.operador_id
+           ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY s.id DESC LIMIT 500`
+        )
+        .all(...params);
+      return send(res, 200, caixaRelatorioPage({
+        user,
+        flash: takeFlash(session.sessionId),
+        sessoes,
+        filtros: { de, ate, loja_id: lojaF, operador_id: operadorF },
+        lojas: db.prepare('SELECT * FROM lojas ORDER BY nome ASC').all(),
+        operadores: gestor ? db.prepare('SELECT id, name FROM users ORDER BY name ASC').all() : [],
+        gestor,
+        limite: caixaLimiteDiferenca(),
+      }));
+    }
+
+    if ((m = matchRoute('/caixa/:id', pathname)) && method === 'GET') {
+      const sx = db
+        .prepare(
+          `SELECT s.*, l.nome AS loja_nome, u.name AS operador_nome, c.name AS conferido_nome FROM caixa_sessoes s
+           LEFT JOIN lojas l ON l.id = s.loja_id LEFT JOIN users u ON u.id = s.operador_id LEFT JOIN users c ON c.id = s.conferido_por
+           WHERE s.id = ?`
+        )
+        .get(m.id);
+      if (!sx) return notFound(res);
+      const gestor = hasManagementAccess(user);
+      if (!gestor && sx.operador_id !== user.id) return forbidden(res);
+      // Contagem cega: com o caixa aberto, o operador não vê o valor esperado.
+      if (sx.status === 'aberto' && !gestor) return redirect(res, '/caixa');
+      const vendasSessao = db
+        .prepare(
+          `SELECT v.id, v.numero, v.valor_total, v.troco, v.finalizada_at, c.nome AS cliente_nome FROM vendas v
+           LEFT JOIN clientes c ON c.id = v.cliente_id WHERE v.caixa_sessao_id = ? AND v.status = 'concluida' ORDER BY v.id ASC`
+        )
+        .all(sx.id);
+      const pgs = db.prepare('SELECT p.* FROM venda_pagamentos p JOIN vendas v ON v.id = p.venda_id WHERE v.caixa_sessao_id = ?').all(sx.id);
+      for (const v of vendasSessao) v.pagamentos = pgs.filter((p) => p.venda_id === v.id);
+      const movs = db.prepare("SELECT * FROM caixa_movimentos WHERE sessao_id = ? AND tipo IN ('suprimento', 'sangria') ORDER BY id ASC").all(sx.id);
+      return send(res, 200, caixaSessaoPage({
+        user,
+        flash: takeFlash(session.sessionId),
+        csrfToken: session.csrfToken,
+        sessao: sx,
+        esperadoAgora: sx.status === 'aberto' ? esperadoSessaoCaixa(sx) : null,
+        vendas: vendasSessao,
+        movimentos: movs,
+        gestor,
+        limite: caixaLimiteDiferenca(),
+        ehOperador: sx.operador_id === user.id,
+      }));
+    }
+
     if (pathname === '/configuracoes/caixa' && method === 'GET') {
       if (!hasManagementAccess(user)) return forbidden(res);
       return send(res, 200, configCaixaPage({
@@ -4793,7 +5145,19 @@ async function handler(req, res) {
         flash: takeFlash(session.sessionId),
         senhaConfigurada: senhaCaixaConfigurada(),
         csrfToken: session.csrfToken,
+        sessaoAtivo: caixaSessaoAtivo(),
+        limiteDiferenca: caixaLimiteDiferenca(),
       }));
+    }
+
+    if (pathname === '/configuracoes/caixa/sessao' && method === 'POST') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      const ativo = body.caixa_sessao_ativo === '1' ? 1 : 0;
+      const limite = toFloatOrNull(body.caixa_limite_diferenca);
+      const limiteOk = limite != null && limite >= 0 ? Math.round(limite * 100) / 100 : 10;
+      db.prepare("UPDATE config_geral SET caixa_sessao_ativo = ?, caixa_limite_diferenca = ?, atualizado_em = datetime('now') WHERE id = 1").run(ativo, limiteOk);
+      setFlash(session.sessionId, 'success', ativo ? `Abertura/fechamento de caixa LIGADO. Limite de diferença: ${formatMoney(limiteOk)}.` : 'Abertura/fechamento de caixa desligado — a baixa volta a usar a senha do caixa.');
+      return redirect(res, '/configuracoes/caixa');
     }
 
     if (pathname === '/configuracoes/caixa' && method === 'POST') {

@@ -4,6 +4,16 @@ const { escapeHtml } = require('../utils');
 const { version: APP_VERSION } = require('../../package.json');
 const { hasManagementAccess, nivelNome, userCanAccessModulo } = require('../roles');
 const { somenteCrm } = require('../crmSegmentos');
+const { db } = require('../db');
+
+function caixaSessaoLigado() {
+  try {
+    const c = db.prepare('SELECT caixa_sessao_ativo FROM config_geral WHERE id = 1').get();
+    return !!(c && Number(c.caixa_sessao_ativo) === 1);
+  } catch (_e) {
+    return false;
+  }
+}
 
 const STYLE = `
   :root {
@@ -383,6 +393,12 @@ function layout({ title, activeNav, user, flash, children }) {
       label: 'Financeiro',
       items: [
         { key: 'financeiro-resumo', href: '/financeiro', label: 'Visão geral', modulo: 'financeiro' },
+        ...(caixaSessaoLigado()
+          ? [
+              { key: 'caixa', href: '/caixa', label: 'Abrir/fechar caixa', modulo: 'caixa' },
+              { key: 'caixa-relatorio', href: '/caixa/relatorio', label: 'Fechamentos de caixa', modulo: 'caixa' },
+            ]
+          : []),
         { key: 'caixa-especie', href: '/financeiro/caixa-especie', label: 'Caixa em espécie', modulo: 'financeiro' },
         { key: 'contas-pagar', href: '/contas-pagar', label: 'Contas a Pagar', modulo: 'financeiro' },
         { key: 'contas-receber', href: '/contas-receber', label: 'Contas a Receber', modulo: 'financeiro' },

@@ -15,6 +15,7 @@ const MODULOS = [
   { key: 'locacao_gestao', label: 'Locação: gestão (cobrança, despesas, lucratividade)' },
   { key: 'estoque', label: 'Estoque' },
   { key: 'financeiro', label: 'Financeiro' },
+  { key: 'caixa', label: 'Caixa (abrir, dar baixa, fechar)' },
   { key: 'configuracoes', label: 'Configurações' },
 ];
 const MODULO_KEYS = MODULOS.map((m) => m.key);

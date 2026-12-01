@@ -1213,6 +1213,43 @@ if (!db.prepare("SELECT 1 FROM crm_config WHERE chave='webhook_token'").get()) {
 }
 
 
+// ---------------- Abertura / fechamento de caixa (sessões) ----------------
+// Liga por instância em Configurações > Caixa (caixa_sessao_ativo = 1).
+// Cada operador abre o caixa da sua loja com um fundo de troco, dá baixa nas
+// vendas dentro da sessão, lança sangria/suprimento e fecha com contagem cega.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS caixa_sessoes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    loja_id INTEGER REFERENCES lojas(id) ON DELETE SET NULL,
+    operador_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    status TEXT NOT NULL DEFAULT 'aberto',
+    fundo_troco REAL NOT NULL DEFAULT 0,
+    aberto_em TEXT NOT NULL DEFAULT (datetime('now')),
+    fechado_em TEXT,
+    esp_dinheiro REAL,
+    esp_pix REAL,
+    esp_debito REAL,
+    esp_credito REAL,
+    cont_dinheiro REAL,
+    cont_pix REAL,
+    cont_debito REAL,
+    cont_credito REAL,
+    justificativa TEXT,
+    conferido_em TEXT,
+    conferido_por INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    conferido_obs TEXT
+  );
+  CREATE INDEX IF NOT EXISTS idx_caixa_sessoes_status ON caixa_sessoes(status);
+  CREATE INDEX IF NOT EXISTS idx_caixa_sessoes_operador ON caixa_sessoes(operador_id);
+`);
+ensureColumn('caixa_movimentos', 'sessao_id', 'INTEGER');
+ensureColumn('caixa_movimentos', 'loja_id', 'INTEGER');
+ensureColumn('vendas', 'caixa_sessao_id', 'INTEGER');
+ensureColumn('vendas', 'troco', 'REAL');
+ensureColumn('vendas', 'baixa_por', 'INTEGER');
+ensureColumn('config_geral', 'caixa_sessao_ativo', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('config_geral', 'caixa_limite_diferenca', 'REAL NOT NULL DEFAULT 10');
+
 seed();
 // Libera o módulo CRM para quem já vê Vendas (uma vez só; depois vale o que estiver na tela de Níveis).
 db.exec(`INSERT OR IGNORE INTO nivel_permissoes (nivel_id, modulo, pode_ver)
@@ -1224,5 +1261,10 @@ db.exec(`INSERT OR IGNORE INTO nivel_permissoes (nivel_id, modulo, pode_ver)
   SELECT id, 'locacao', 1 FROM niveis_permissao`);
 db.exec(`INSERT OR IGNORE INTO nivel_permissoes (nivel_id, modulo, pode_ver)
   SELECT nivel_id, 'locacao_gestao', pode_ver FROM nivel_permissoes WHERE modulo = 'configuracoes'`);
+
+// Caixa vira módulo de permissão (uma vez só): começa liberado para quem já
+// tem Configurações (Direção/Gerência). Os demais a Direção libera em Níveis.
+db.exec(`INSERT OR IGNORE INTO nivel_permissoes (nivel_id, modulo, pode_ver)
+  SELECT nivel_id, 'caixa', pode_ver FROM nivel_permissoes WHERE modulo = 'configuracoes'`);
 
 module.exports = { db, hashPassword };

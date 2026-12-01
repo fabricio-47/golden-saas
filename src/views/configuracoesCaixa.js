@@ -1,8 +1,9 @@
 'use strict';
 
 const { layout } = require('./layout');
+const { formatMoney } = require('../utils');
 
-function configCaixaPage({ user, flash, senhaConfigurada, csrfToken }) {
+function configCaixaPage({ user, flash, senhaConfigurada, csrfToken, sessaoAtivo = false, limiteDiferenca = 10 }) {
   const statusBadge = senhaConfigurada
     ? '<span class="badge badge-ok">Senha configurada</span>'
     : '<span class="badge badge-desativada">Sem senha definida</span>';
@@ -20,6 +21,36 @@ function configCaixaPage({ user, flash, senhaConfigurada, csrfToken }) {
         </div>
         <div style="margin-top:4px;">${statusBadge}</div>
       </div>
+
+      <div class="card" style="border-left:4px solid ${sessaoAtivo ? '#1f6b3a' : '#8a6d1f'};">
+        <h2 style="margin-top:0;">Abertura e fechamento de caixa ${sessaoAtivo ? '<span class="badge badge-ok">Ligado</span>' : '<span class="badge badge-desativada">Desligado</span>'}</h2>
+        <p class="muted" style="margin-top:-4px;">
+          Ligado: cada operador abre o caixa da loja com fundo de troco, a baixa das vendas entra no caixa dele
+          (pelo login, sem senha única), registra sangria/suprimento e fecha com contagem cega. Diferença acima do limite
+          exige justificativa, e a Direção confere em <a class="link-btn" href="/caixa/relatorio">Fechamentos de caixa</a>.
+          Quem pode operar o caixa é definido no módulo <strong>Caixa</strong> em <a class="link-btn" href="/niveis">Níveis de permissão</a>.
+        </p>
+        <form method="POST" action="/configuracoes/caixa/sessao">
+          <input type="hidden" name="csrf" value="${csrfToken}">
+          <div class="form-grid">
+            <div class="field">
+              <label for="caixa_sessao_ativo">Usar abertura e fechamento de caixa</label>
+              <select id="caixa_sessao_ativo" name="caixa_sessao_ativo">
+                <option value="0" ${sessaoAtivo ? '' : 'selected'}>Não (baixa com a senha do caixa)</option>
+                <option value="1" ${sessaoAtivo ? 'selected' : ''}>Sim (caixa por loja e operador)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="caixa_limite_diferenca">Diferença aceita sem justificativa (R$)</label>
+              <input type="number" id="caixa_limite_diferenca" name="caixa_limite_diferenca" min="0" step="0.01" value="${(Number(limiteDiferenca) || 0).toFixed(2)}">
+              <small class="muted">Hoje: ${formatMoney(limiteDiferenca)}</small>
+            </div>
+          </div>
+          <div class="actions-row"><button class="btn" type="submit">Salvar</button></div>
+        </form>
+      </div>
+
+      ${sessaoAtivo ? '<div class="card"><p class="muted" style="margin:0;">Com o caixa por operador ligado, a senha abaixo não é usada na baixa. Ela volta a valer se você desligar.</p></div>' : ''}
 
       <div class="card">
         <p class="muted" style="margin-top:0;">
