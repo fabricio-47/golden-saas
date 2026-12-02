@@ -405,6 +405,10 @@ ensureColumn('users', 'nivel_id', 'INTEGER');
 ensureColumn('users', 'ativo', 'INTEGER NOT NULL DEFAULT 1');
 ensureColumn('users', 'loja_id', 'INTEGER');
 ensureColumn('users', 'pode_ver_outras_lojas', 'INTEGER NOT NULL DEFAULT 0');
+// Comissão por vendedor (%): venda de motos, 1ª parcela de locação e adesão de seguro.
+ensureColumn('users', 'comissao_moto_pct', 'REAL');
+ensureColumn('users', 'comissao_locacao_pct', 'REAL');
+ensureColumn('users', 'comissao_seguro_pct', 'REAL');
 ensureColumn('pecas', 'loja_id', 'INTEGER');
 ensureColumn('pecas', 'fornecedor_id', 'INTEGER');
 ensureColumn('contas_receber', 'venda_id', 'INTEGER');
@@ -664,6 +668,8 @@ ensureColumn('locacoes', 'vencimento', 'TEXT');
 ensureColumn('locacoes', 'forma_pagamento', 'TEXT');
 // Cor da moto que saiu + até 4 fotos da moto na entrega (1 obrigatória, 3 extras).
 ensureColumn('locacoes', 'cor', 'TEXT');
+// Quem fechou a locação (comissão da 1ª parcela).
+ensureColumn('locacoes', 'vendedor_id', 'INTEGER');
 ensureColumn('locacoes', 'foto_moto2_caminho', 'TEXT');
 ensureColumn('locacoes', 'foto_moto3_caminho', 'TEXT');
 ensureColumn('locacoes', 'foto_moto4_caminho', 'TEXT');

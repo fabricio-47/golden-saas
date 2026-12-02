@@ -1155,6 +1155,81 @@ function relatorioPeriodo(url) {
 }
 
 // Busca os dados dos relatórios no período, respeitando a visibilidade de loja.
+// ---------------- COMISSÕES ----------------
+// Regras por vendedor (cadastro do usuário, em %):
+//  - motos: itens de veículo (cadastro de veículo ou produto da categoria scooter/moto)
+//    em vendas PAGAS (baixa no período);
+//  - seguro: itens com "SEGURO" no nome (ex.: Adesão Seguro Transite) nessas vendas;
+//  - locação: parcela nº 1 das locações que o vendedor fechou (saída no período),
+//    só se essa parcela já estiver paga.
+function calcularComissoes(user, de, ate) {
+  const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+  const pct = (v) => (v != null && v !== '' ? Number(v) || 0 : 0);
+  const vendedores = new Map();
+  const get = (u) => {
+    if (!vendedores.has(u.id)) {
+      vendedores.set(u.id, {
+        id: u.id, nome: u.name,
+        pctMoto: pct(u.comissao_moto_pct), pctLoc: pct(u.comissao_locacao_pct), pctSeg: pct(u.comissao_seguro_pct),
+        baseMoto: 0, baseSeg: 0, baseLoc: 0, itens: [],
+      });
+    }
+    return vendedores.get(u.id);
+  };
+  const itens = db.prepare(
+    `SELECT vi.*, v.numero, v.loja_id, v.finalizada_at, c.nome AS cliente_nome, p.categoria AS peca_categoria,
+            u.id AS u_id, u.name AS u_name, u.comissao_moto_pct, u.comissao_locacao_pct, u.comissao_seguro_pct
+     FROM venda_itens vi
+     JOIN vendas v ON v.id = vi.venda_id
+     JOIN users u ON u.id = v.vendedor_id
+     LEFT JOIN clientes c ON c.id = v.cliente_id
+     LEFT JOIN pecas p ON p.id = vi.peca_id
+     WHERE v.status = 'concluida' AND v.finalizada_at IS NOT NULL
+       AND date(v.finalizada_at, '-3 hours') BETWEEN ? AND ?
+     ORDER BY v.finalizada_at ASC, vi.id ASC`
+  ).all(de, ate).filter((i) => canSeeLoja(user, i.loja_id));
+  for (const it of itens) {
+    const cat = String(it.peca_categoria || '').toLowerCase();
+    const nome = String(it.nome_peca || '').toUpperCase();
+    const sub = r2((Number(it.quantidade) || 1) * (Number(it.preco_unitario) || 0));
+    const ehSeguro = nome.includes('SEGURO');
+    const ehMoto = !ehSeguro && (!!it.bicicleta_id || cat.includes('scooter') || cat.includes('moto'));
+    if (!ehMoto && !ehSeguro) continue;
+    const vd = get({ id: it.u_id, name: it.u_name, comissao_moto_pct: it.comissao_moto_pct, comissao_locacao_pct: it.comissao_locacao_pct, comissao_seguro_pct: it.comissao_seguro_pct });
+    const p = ehMoto ? vd.pctMoto : vd.pctSeg;
+    if (ehMoto) vd.baseMoto += sub; else vd.baseSeg += sub;
+    vd.itens.push({ tipo: ehMoto ? 'Moto' : 'Seguro', ref: it.numero, cliente: it.cliente_nome, descricao: it.nome_peca, data: it.finalizada_at, base: sub, pct: p, valor: r2(sub * p / 100), pago: true });
+  }
+  const locs = db.prepare(
+    `SELECT l.id, l.data_saida, c.nome AS cliente_nome, f.identificacao AS modelo, pc.valor AS parcela_valor, pc.pago AS parcela_paga,
+            u.id AS u_id, u.name AS u_name, u.comissao_moto_pct, u.comissao_locacao_pct, u.comissao_seguro_pct
+     FROM locacoes l
+     JOIN users u ON u.id = l.vendedor_id
+     LEFT JOIN clientes c ON c.id = l.cliente_id
+     LEFT JOIN frota f ON f.id = l.frota_id
+     LEFT JOIN locacao_parcelas pc ON pc.locacao_id = l.id AND pc.numero = 1
+     WHERE date(l.data_saida) BETWEEN ? AND ? AND COALESCE(l.status, '') <> 'cancelada'
+     ORDER BY l.data_saida ASC, l.id ASC`
+  ).all(de, ate);
+  for (const l of locs) {
+    const vd = get({ id: l.u_id, name: l.u_name, comissao_moto_pct: l.comissao_moto_pct, comissao_locacao_pct: l.comissao_locacao_pct, comissao_seguro_pct: l.comissao_seguro_pct });
+    const base = r2(l.parcela_valor);
+    const paga = !!l.parcela_paga;
+    if (paga) vd.baseLoc += base;
+    vd.itens.push({ tipo: 'Locação (1ª parcela)', ref: '#' + l.id, cliente: l.cliente_nome, descricao: l.modelo || '', data: l.data_saida, base, pct: vd.pctLoc, valor: paga ? r2(base * vd.pctLoc / 100) : 0, pago: paga });
+  }
+  const lista = [...vendedores.values()].map((v) => {
+    const cMoto = r2(v.baseMoto * v.pctMoto / 100);
+    const cSeg = r2(v.baseSeg * v.pctSeg / 100);
+    const cLoc = r2(v.baseLoc * v.pctLoc / 100);
+    return { ...v, baseMoto: r2(v.baseMoto), baseSeg: r2(v.baseSeg), baseLoc: r2(v.baseLoc), cMoto, cSeg, cLoc, total: r2(cMoto + cSeg + cLoc) };
+  }).sort((a, b) => b.total - a.total);
+  const semVendedor = db.prepare(
+    "SELECT COUNT(*) c FROM locacoes WHERE vendedor_id IS NULL AND date(data_saida) BETWEEN ? AND ? AND COALESCE(status, '') <> 'cancelada'"
+  ).get(de, ate).c;
+  return { lista, locSemVendedor: semVendedor };
+}
+
 function queryRelatorios(user, de, ate) {
   const osRows = db
     .prepare(
@@ -2863,11 +2938,13 @@ async function handler(req, res) {
          WHERE date(l.data_saida) BETWEEN ? AND ? ORDER BY l.data_saida ASC, l.id ASC`
       ).all(de, ate);
       const locacoesRelTotal = locacoesRel.reduce((s, l) => s + (Number(l.valor_combinado) || 0), 0);
+      const comissoes = calcularComissoes(user, de, ate);
       return send(res, 200, relatoriosPage({
         user,
         flash: takeFlash(session.sessionId),
         de,
         ate,
+        comissoes,
         osList: osRows,
         osTotal,
         vendasList: vendas,
@@ -4161,7 +4238,8 @@ async function handler(req, res) {
       }
       const clientes = db.prepare('SELECT id, nome FROM clientes ORDER BY nome ASC').all();
       const ar = db.prepare('SELECT COALESCE(SUM(valor),0) t, COUNT(*) c FROM locacao_parcelas WHERE pago = 0 AND valor > 0').get();
-      return send(res, 200, frotaPainelPage({ user, flash: takeFlash(session.sessionId), modelos, clientes, csrfToken: session.csrfToken, podeGerenciar: gestaoLocacao(user), totalReceber: ar.t, qtdPendentes: ar.c, prefill, novaLocacao: pathname === '/locacoes/nova' }));
+      const vendedoresLoc = db.prepare('SELECT id, name FROM users WHERE ativo = 1 ORDER BY name ASC').all();
+      return send(res, 200, frotaPainelPage({ user, vendedores: vendedoresLoc, flash: takeFlash(session.sessionId), modelos, clientes, csrfToken: session.csrfToken, podeGerenciar: gestaoLocacao(user), totalReceber: ar.t, qtdPendentes: ar.c, prefill, novaLocacao: pathname === '/locacoes/nova' }));
     }
     if (pathname === '/frota/cobranca' && method === 'GET') {
       if (!gestaoLocacao(user)) return forbidden(res);
@@ -4301,6 +4379,10 @@ async function handler(req, res) {
         (body.observacoes || '').trim() || null
       );
       const locId = info.lastInsertRowid;
+      // Vendedor da locação (comissão): o escolhido no formulário, senão quem lançou.
+      const vendLoc = toIntOrNull(body.vendedor_id);
+      const vendLocOk = vendLoc && db.prepare('SELECT id FROM users WHERE id = ? AND ativo = 1').get(vendLoc) ? vendLoc : user.id;
+      db.prepare('UPDATE locacoes SET vendedor_id = ? WHERE id = ?').run(vendLocOk, locId);
       const savedMoto = saveUploadedFile('locacao', locId, fotoMoto);
       const fotoMoto2 = (files || []).find((f) => f.fieldName === 'foto_moto2' && f.data && f.data.length > 0);
       const fotoMoto3 = (files || []).find((f) => f.fieldName === 'foto_moto3' && f.data && f.data.length > 0);
@@ -4475,7 +4557,8 @@ async function handler(req, res) {
       if (!loc) return notFound(res);
       const modelo = db.prepare('SELECT * FROM frota WHERE id = ?').get(loc.frota_id);
       const clientes = db.prepare('SELECT id, nome FROM clientes ORDER BY nome ASC').all();
-      return send(res, 200, locacaoEditarPage({ user, flash: takeFlash(session.sessionId), loc, modelo, clientes, csrfToken: session.csrfToken }));
+      const vendedoresLoc = db.prepare('SELECT id, name FROM users WHERE ativo = 1 OR id = ? ORDER BY name ASC').all(loc.vendedor_id || 0);
+      return send(res, 200, locacaoEditarPage({ user, vendedores: vendedoresLoc, flash: takeFlash(session.sessionId), loc, modelo, clientes, csrfToken: session.csrfToken }));
     }
     if ((m = matchRoute('/locacoes/:id', pathname)) && method === 'POST') {
       if (!locacaoAtiva()) return notFound(res);
@@ -4506,6 +4589,10 @@ async function handler(req, res) {
         toIntOrNull(body.cliente_id), body.chassi.trim(), (body.placa || '').trim() || null, (body.cor || '').trim() || null,
         (body.devolucao_prevista || '').trim() || null, (body.observacoes || '').trim() || null, m.id
       );
+      if ('vendedor_id' in body) {
+        const vend = toIntOrNull(body.vendedor_id);
+        db.prepare('UPDATE locacoes SET vendedor_id = ? WHERE id = ?').run(vend && db.prepare('SELECT id FROM users WHERE id = ?').get(vend) ? vend : null, m.id);
+      }
       setFlash(session.sessionId, 'success', 'Locação atualizada.');
       return redirect(res, '/frota');
     }
@@ -5099,6 +5186,10 @@ async function handler(req, res) {
           nome, emailNovo, nivelId, lojaId, podeVerOutrasLojas, m.id
         );
       }
+      const pctOk = (v) => { const n = toFloatOrNull(v); return n != null && n >= 0 && n <= 100 ? Math.round(n * 100) / 100 : null; };
+      db.prepare('UPDATE users SET comissao_moto_pct=?, comissao_locacao_pct=?, comissao_seguro_pct=? WHERE id=?').run(
+        pctOk(body.comissao_moto_pct), pctOk(body.comissao_locacao_pct), pctOk(body.comissao_seguro_pct), m.id
+      );
       setFlash(session.sessionId, 'success', 'Usuário atualizado.');
       return redirect(res, '/usuarios');
     }

@@ -98,7 +98,7 @@ const PERIODO_SCRIPT = `
   if(document.readyState!=='loading') frPeriodoInit(); else document.addEventListener('DOMContentLoaded', frPeriodoInit);
 `;
 
-function frotaPainelPage({ user, flash, modelos, clientes, csrfToken, podeGerenciar = true, totalReceber = 0, qtdPendentes = 0, prefill = null, novaLocacao = false }) {
+function frotaPainelPage({ user, vendedores = [], flash, modelos, clientes, csrfToken, podeGerenciar = true, totalReceber = 0, qtdPendentes = 0, prefill = null, novaLocacao = false }) {
   const hojeStr = new Date().toLocaleDateString('en-CA');
   modelos = modelos || [];
   // Calcula aqui, a partir das locações ativas, pra o contador grande bater
@@ -215,6 +215,10 @@ function frotaPainelPage({ user, flash, modelos, clientes, csrfToken, podeGerenc
             <div class="fr-painel" data-painel="info">
               <fieldset class="fr-box"><legend>Dados da Locação</legend>
                 <div class="form-grid">
+                  <div class="field">
+                    <label>Vendedor (comissão)</label>
+                    <select name="vendedor_id">${(vendedores || []).map((v) => `<option value="${v.id}"${user && v.id === user.id ? ' selected' : ''}>${escapeHtml(v.name)}</option>`).join('')}</select>
+                  </div>
                   <div class="field fr-novocli">
                     <label>Cliente *</label>
                     <input type="text" class="fr-cli-busca" placeholder="Buscar cliente por nome..." oninput="filtrarCli(this)" autocomplete="off" style="margin-bottom:4px;">
@@ -737,7 +741,7 @@ function cobrancaPage({ user, flash, pendencias, pagosRecentes, total, csrfToken
   });
 }
 
-function locacaoEditarPage({ user, flash, loc, modelo, clientes, csrfToken }) {
+function locacaoEditarPage({ user, vendedores = [], flash, loc, modelo, clientes, csrfToken }) {
   const clienteOptions = (clientes || [])
     .map((c) => `<option value="${c.id}"${c.id === loc.cliente_id ? ' selected' : ''}>${escapeHtml(c.nome)}</option>`)
     .join('');
@@ -757,6 +761,10 @@ function locacaoEditarPage({ user, flash, loc, modelo, clientes, csrfToken }) {
             <div class="field">
               <label>Locatário (cliente) *</label>
               <select name="cliente_id" required><option value="">Selecione...</option>${clienteOptions}</select>
+            </div>
+            <div class="field">
+              <label>Vendedor (comissão)</label>
+              <select name="vendedor_id"><option value="">— sem vendedor —</option>${(vendedores || []).map((v) => `<option value="${v.id}"${v.id === loc.vendedor_id ? ' selected' : ''}>${escapeHtml(v.name)}</option>`).join('')}</select>
             </div>
             <div class="field">
               <label>Chassi *</label>

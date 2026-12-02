@@ -116,6 +116,23 @@ function usuarioFormPage({ user, flash, usuario, csrfToken, lojas, niveis }) {
               <label for="pode_ver_outras_lojas" style="margin:0;">Pode ver o estoque de outras lojas (só visualizar)</label>
             </div>
           </div>
+          ${isEdit ? `
+          <h2 style="margin:20px 0 6px;">Comissão</h2>
+          <p class="muted" style="margin:0 0 10px;">Calculada em Relatórios → Comissões. Deixe em branco quem não recebe.</p>
+          <div class="form-grid">
+            <div class="field">
+              <label for="comissao_moto_pct">Venda de motos (% do valor da moto)</label>
+              <input type="number" id="comissao_moto_pct" name="comissao_moto_pct" min="0" max="100" step="0.01" value="${usuario && usuario.comissao_moto_pct != null ? usuario.comissao_moto_pct : ''}" placeholder="Ex.: 2">
+            </div>
+            <div class="field">
+              <label for="comissao_locacao_pct">Locação (% da 1ª parcela)</label>
+              <input type="number" id="comissao_locacao_pct" name="comissao_locacao_pct" min="0" max="100" step="0.01" value="${usuario && usuario.comissao_locacao_pct != null ? usuario.comissao_locacao_pct : ''}" placeholder="Ex.: 50">
+            </div>
+            <div class="field">
+              <label for="comissao_seguro_pct">Adesão de seguro (% do valor)</label>
+              <input type="number" id="comissao_seguro_pct" name="comissao_seguro_pct" min="0" max="100" step="0.01" value="${usuario && usuario.comissao_seguro_pct != null ? usuario.comissao_seguro_pct : ''}" placeholder="Ex.: 50">
+            </div>
+          </div>` : ''}
           <div class="actions-row">
             <button class="btn" type="submit">${isEdit ? 'Salvar alterações' : 'Cadastrar usuário'}</button>
             <a class="btn btn-secondary" href="/usuarios">Cancelar</a>

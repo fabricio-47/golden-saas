@@ -15,6 +15,7 @@ function relatoriosPage({
   vendasList,
   vendasTotal,
   vendasPorVendedor = [],
+  comissoes = { lista: [], locSemVendedor: 0 },
   locacoesList = [],
   locacoesTotal = 0,
   recebido,
@@ -80,6 +81,28 @@ function relatoriosPage({
 
   const q = `de=${encodeURIComponent(de)}&ate=${encodeURIComponent(ate)}`;
 
+  const pctTxt = (p) => (p ? String(p).replace('.', ',') + '%' : '—');
+  const comLista = (comissoes && comissoes.lista) || [];
+  const comRows = comLista
+    .map((c) => {
+      const det = c.itens
+        .map((i) => `<tr><td>${escapeHtml(i.tipo)}</td><td>${escapeHtml(i.ref || '')}</td><td>${escapeHtml(formatDateOnly(String(i.data || '').slice(0, 10)))}</td><td>${escapeHtml(i.cliente || '')}</td><td>${escapeHtml(i.descricao || '')}</td><td style="text-align:right;">${formatMoney(i.base)}</td><td style="text-align:right;">${pctTxt(i.pct)}</td><td style="text-align:right;">${i.pago ? formatMoney(i.valor) : '<span class="muted">parcela não paga</span>'}</td></tr>`)
+        .join('');
+      return `
+    <tr>
+      <td>${escapeHtml(c.nome)}</td>
+      <td style="text-align:right;">${formatMoney(c.baseMoto)} × ${pctTxt(c.pctMoto)} = <strong>${formatMoney(c.cMoto)}</strong></td>
+      <td style="text-align:right;">${formatMoney(c.baseLoc)} × ${pctTxt(c.pctLoc)} = <strong>${formatMoney(c.cLoc)}</strong></td>
+      <td style="text-align:right;">${formatMoney(c.baseSeg)} × ${pctTxt(c.pctSeg)} = <strong>${formatMoney(c.cSeg)}</strong></td>
+      <td style="text-align:right;font-weight:700;">${formatMoney(c.total)}</td>
+    </tr>
+    <tr><td colspan="5" style="padding-top:0;"><details><summary class="muted" style="cursor:pointer;">Ver o que entrou (${c.itens.length})</summary>
+      <table style="margin-top:6px;"><thead><tr><th>Tipo</th><th>Ref.</th><th>Data</th><th>Cliente</th><th>Item</th><th style="text-align:right;">Base</th><th style="text-align:right;">%</th><th style="text-align:right;">Comissão</th></tr></thead><tbody>${det}</tbody></table>
+    </details></td></tr>`;
+    })
+    .join('');
+  const comTotal = comLista.reduce((s, c) => s + c.total, 0);
+
   return layout({
     title: 'Relatórios',
     activeNav: 'relatorios',
@@ -139,6 +162,19 @@ function relatoriosPage({
                <tfoot><tr><td style="font-weight:700;">Total</td><td style="text-align:right;font-weight:700;">${vendasList.length}</td><td style="text-align:right;font-weight:700;">${formatMoney(vendasTotal)}</td></tr></tfoot></table>`
             : '<p class="muted">Nenhuma venda no período.</p>'
         }
+      </div>
+
+      <div class="card" style="margin-top:4px;">
+        <div class="page-header" style="margin-bottom:12px;">
+          <div><h2 style="margin:0;">Comissões no período</h2><p class="subtitle" style="margin:0;">Motos e seguro: vendas pagas (baixa no período). Locação: 1ª parcela, só depois de paga. Percentuais no cadastro de cada usuário.</p></div>
+        </div>
+        ${
+          comRows
+            ? `<table><thead><tr><th>Vendedor</th><th style="text-align:right;">Motos</th><th style="text-align:right;">Locação (1ª parcela)</th><th style="text-align:right;">Adesão de seguro</th><th style="text-align:right;">Total</th></tr></thead><tbody>${comRows}</tbody>
+               <tfoot><tr><td style="font-weight:700;">Total</td><td></td><td></td><td></td><td style="text-align:right;font-weight:700;">${formatMoney(comTotal)}</td></tr></tfoot></table>`
+            : '<p class="muted">Nenhuma comissão no período.</p>'
+        }
+        ${comissoes && comissoes.locSemVendedor ? `<p class="muted" style="margin:10px 0 0;">⚠ ${comissoes.locSemVendedor} locação(ões) no período sem vendedor — não entram na comissão. Defina o vendedor em Locação → Editar.</p>` : ''}
       </div>
 
       <div class="card" style="margin-top:4px;">
