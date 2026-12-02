@@ -140,7 +140,10 @@ function frotaPainelPage({ user, vendedores = [], flash, modelos, clientes, csrf
             loc.foto_moto2_caminho ? `<a class="link-btn" href="/uploads/${escapeHtml(loc.foto_moto2_caminho)}" target="_blank">foto 2</a>` : null,
             loc.foto_moto3_caminho ? `<a class="link-btn" href="/uploads/${escapeHtml(loc.foto_moto3_caminho)}" target="_blank">foto 3</a>` : null,
             loc.foto_moto4_caminho ? `<a class="link-btn" href="/uploads/${escapeHtml(loc.foto_moto4_caminho)}" target="_blank">foto 4</a>` : null,
-            loc.foto_cnh_caminho ? `<a class="link-btn" href="/uploads/${escapeHtml(loc.foto_cnh_caminho)}" target="_blank">CNH</a>` : null,
+            loc.foto_cnh_caminho ? `<a class="link-btn" href="/uploads/${escapeHtml(loc.foto_cnh_caminho)}" target="_blank">doc frente</a>` : null,
+            loc.foto_doc_verso_caminho ? `<a class="link-btn" href="/uploads/${escapeHtml(loc.foto_doc_verso_caminho)}" target="_blank">doc verso</a>` : null,
+            loc.foto_selfie_doc_caminho ? `<a class="link-btn" href="/uploads/${escapeHtml(loc.foto_selfie_doc_caminho)}" target="_blank">selfie c/ CNH</a>` : null,
+            loc.comprovante_residencia_caminho ? `<a class="link-btn" href="/uploads/${escapeHtml(loc.comprovante_residencia_caminho)}" target="_blank">comp. residência</a>` : null,
           ].filter(Boolean).join(' · ');
           const nParc = loc.parcelas_total || 0;
           const allPaid = nParc > 0 && (loc.parcelas_pagas || 0) >= nParc;
@@ -270,7 +273,7 @@ function frotaPainelPage({ user, vendedores = [], flash, modelos, clientes, csrf
                   <div class="field"><label>Valor total (R$)</label><input type="number" name="valor_combinado" min="0" step="0.01" placeholder="Preenche sozinho pelo período" oninput="frTotais(this.form)"></div>
                   <div class="field"><label>Desconto (R$) — abatido das primeiras parcelas</label><input type="number" name="desconto" min="0" step="0.01" value="0" oninput="frTotais(this.form)"></div>
                   <div class="field"><label>Valor total com desconto</label><input type="text" class="fr-total-desc" readonly tabindex="-1" style="background:var(--bg);font-weight:700;"></div>
-                  <div class="field"><label>Vencimento da 1ª parcela</label><input type="date" name="vencimento"><small class="muted">Vazio = data de saída.</small></div>
+                  <div class="field"><label>Vencimento da 1ª parcela</label><input type="text" value="Na data da locação (saída)" readonly tabindex="-1" style="background:var(--bg);"><small class="muted">Regra fixa: a 1ª parcela vence no dia da locação.</small></div>
                 </div>
                 <div class="field full"><label>Observações</label><textarea name="observacoes" rows="2"></textarea></div>
               </fieldset>
@@ -290,7 +293,15 @@ function frotaPainelPage({ user, vendedores = [], flash, modelos, clientes, csrf
                   <div class="field"><label>Foto 2 da moto (opcional)</label><input type="file" name="foto_moto2" accept="image/*" class="img-compress"></div>
                   <div class="field"><label>Foto 3 da moto (opcional)</label><input type="file" name="foto_moto3" accept="image/*" class="img-compress"></div>
                   <div class="field"><label>Foto 4 da moto (opcional)</label><input type="file" name="foto_moto4" accept="image/*" class="img-compress"></div>
-                  <div class="field"><label>Foto da CNH do locatário *</label><input type="file" name="foto_cnh" accept="image/*" class="img-compress" required><small class="muted">CNH digital no celular do cliente.</small></div>
+                </div>
+              </fieldset>
+
+              <fieldset class="fr-box"><legend>Documentos do locatário</legend>
+                <div class="form-grid">
+                  <div class="field"><label>RG/CNH — frente *</label><input type="file" name="foto_cnh" accept="image/*" class="img-compress" required></div>
+                  <div class="field"><label>RG/CNH — verso *</label><input type="file" name="foto_doc_verso" accept="image/*" class="img-compress" required></div>
+                  <div class="field"><label>Foto do cliente segurando a CNH *</label><input type="file" name="foto_selfie_doc" accept="image/*" class="img-compress" required><small class="muted">Rosto e documento legíveis na mesma foto.</small></div>
+                  <div class="field"><label>Comprovante de residência *</label><input type="file" name="foto_comprovante" accept="image/*,application/pdf" class="img-compress" required><small class="muted">Foto ou PDF.</small></div>
                 </div>
               </fieldset>
             </div>

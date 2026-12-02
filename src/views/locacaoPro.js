@@ -399,10 +399,17 @@ function locacaoDetalhePage({ user, flash, loc, parcelas, ocorrencias, modelosCo
       : `<form method="POST" action="/locacoes/ocorrencias/${o.id}/concluir" style="margin:0;">${csrfInput(csrfToken)}<button class="btn btn-sm btn-secondary">Concluir</button></form>`,
   ]);
   const ativa = loc.status === 'ativa';
-  const fotos = ['foto_moto_caminho', 'foto_moto2_caminho', 'foto_moto3_caminho', 'foto_moto4_caminho', 'foto_cnh_caminho']
-    .filter((c) => loc[c])
-    .map((c) => `<a href="/uploads/${esc(loc[c])}" target="_blank"><img src="/uploads/${esc(loc[c])}" style="height:90px;border-radius:6px;border:1px solid var(--border);"></a>`)
-    .join(' ');
+  const miniatura = (c, rotulo) => {
+    const href = `/uploads/${esc(loc[c])}`;
+    const corpo = /\.pdf$/i.test(loc[c])
+      ? `<span style="display:inline-flex;align-items:center;justify-content:center;height:90px;width:70px;border-radius:6px;border:1px solid var(--border);font-weight:700;">PDF</span>`
+      : `<img src="${href}" style="height:90px;border-radius:6px;border:1px solid var(--border);">`;
+    return `<a href="${href}" target="_blank" style="display:inline-block;text-align:center;margin:0 6px 6px 0;">${corpo}${rotulo ? `<div class="muted" style="font-size:12px;">${rotulo}</div>` : ''}</a>`;
+  };
+  const fotos = ['foto_moto_caminho', 'foto_moto2_caminho', 'foto_moto3_caminho', 'foto_moto4_caminho']
+    .filter((c) => loc[c]).map((c) => miniatura(c, '')).join('');
+  const docs = [['foto_cnh_caminho', 'RG/CNH frente'], ['foto_doc_verso_caminho', 'RG/CNH verso'], ['foto_selfie_doc_caminho', 'Selfie c/ CNH'], ['comprovante_residencia_caminho', 'Comp. residência']]
+    .filter(([c]) => loc[c]).map(([c, r]) => miniatura(c, r)).join('');
   const f = (name, label, type = 'text') => `<div class="field"><label>${label}</label><input type="${type}" name="${name}" value="${esc(loc[name] ?? '')}" ${type === 'number' ? 'step="0.01" min="0"' : ''}></div>`;
 
   return page({
@@ -495,6 +502,7 @@ function locacaoDetalhePage({ user, flash, loc, parcelas, ocorrencias, modelosCo
           : ''
       }
       ${fotos ? `<div class="card"><h2 style="margin-top:0;">Fotos da entrega</h2>${fotos}</div>` : ''}
+      ${docs ? `<div class="card"><h2 style="margin-top:0;">Documentos do locatário</h2>${docs}</div>` : ''}
       <div class="card" id="documentos"><h2 style="margin-top:0;">Contratos e documentos</h2>
         ${documentos.some((d) => d.tipo === 'contrato_assinado') ? '' : `<p style="margin-top:0;color:#a1352a;font-weight:600;">Falta anexar o contrato assinado desta locação.</p>`}
         ${tabela(

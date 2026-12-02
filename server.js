@@ -4449,10 +4449,19 @@ async function handler(req, res) {
       const fotoMoto = (files || []).find((f) => f.fieldName === 'foto_moto' && f.data && f.data.length > 0);
       const fotoCnh = (files || []).find((f) => f.fieldName === 'foto_cnh' && f.data && f.data.length > 0);
       if (!fotoMoto) { setFlash(session.sessionId, 'error', 'A foto da moto na entrega é obrigatória.'); return redirect(res, '/frota'); }
-      if (!fotoCnh) { setFlash(session.sessionId, 'error', 'A foto da CNH do locatário é obrigatória.'); return redirect(res, '/frota'); }
+      if (!fotoCnh) { setFlash(session.sessionId, 'error', 'A foto da frente do RG/CNH é obrigatória.'); return redirect(res, '/frota'); }
+      const achaArq = (nome) => (files || []).find((f) => f.fieldName === nome && f.data && f.data.length > 0);
+      const docVerso = achaArq('foto_doc_verso');
+      const selfieDoc = achaArq('foto_selfie_doc');
+      const comprovante = achaArq('foto_comprovante');
+      if (!docVerso) { setFlash(session.sessionId, 'error', 'A foto do verso do RG/CNH é obrigatória.'); return redirect(res, '/frota'); }
+      if (!selfieDoc) { setFlash(session.sessionId, 'error', 'A foto do cliente segurando a CNH é obrigatória.'); return redirect(res, '/frota'); }
+      if (!comprovante) { setFlash(session.sessionId, 'error', 'O comprovante de residência é obrigatório.'); return redirect(res, '/frota'); }
       const pagoEntrega = body.pago_entrega === '1' || body.pago_entrega === 'on' ? 1 : 0;
       // Data de saída: a informada no formulário (lançar locação que já saiu), senão hoje.
       const dataSaida = /^\d{4}-\d{2}-\d{2}$/.test((body.data_saida || '').trim()) ? body.data_saida.trim() : hojeSP();
+      // Regra: a 1ª parcela vence SEMPRE no dia da locação (data de saída). Ignora vencimento enviado.
+      body.vencimento = dataSaida;
       const info = db.prepare(
         `INSERT INTO locacoes (frota_id, unidade_id, cliente_id, chassi, placa, cor, data_saida, devolucao_prevista, valor_combinado, vencimento, pago, data_pagamento, forma_pagamento, observacoes, status)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'ativa')`
@@ -4482,6 +4491,14 @@ async function handler(req, res) {
         savedMoto3 ? savedMoto3.caminho_arquivo : null,
         savedMoto4 ? savedMoto4.caminho_arquivo : null,
         savedCnh ? savedCnh.caminho_arquivo : null, locId
+      );
+      const savedVerso = saveReceiptFile('locacao', locId, docVerso);
+      const savedSelfie = saveReceiptFile('locacao', locId, selfieDoc);
+      const savedComp = saveReceiptFile('locacao', locId, comprovante);
+      db.prepare('UPDATE locacoes SET foto_doc_verso_caminho=?, foto_selfie_doc_caminho=?, comprovante_residencia_caminho=? WHERE id=?').run(
+        savedVerso ? savedVerso.caminho_arquivo : null,
+        savedSelfie ? savedSelfie.caminho_arquivo : null,
+        savedComp ? savedComp.caminho_arquivo : null, locId
       );
       // Gera as parcelas (financeiro da locação). Por período × quantidade, ou 1 manual.
       const addDiasISO = (iso, dias) => { const d = new Date(iso + 'T00:00:00'); d.setDate(d.getDate() + dias); return d.toISOString().slice(0, 10); };

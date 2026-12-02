@@ -691,6 +691,11 @@ ensureColumn('locacoes', 'vendedor_id', 'INTEGER');
 ensureColumn('locacoes', 'foto_moto2_caminho', 'TEXT');
 ensureColumn('locacoes', 'foto_moto3_caminho', 'TEXT');
 ensureColumn('locacoes', 'foto_moto4_caminho', 'TEXT');
+// Documentos do locatário na entrega: RG/CNH verso, selfie segurando o documento e
+// comprovante de residência (foto ou PDF). A frente do documento usa foto_cnh_caminho.
+ensureColumn('locacoes', 'foto_doc_verso_caminho', 'TEXT');
+ensureColumn('locacoes', 'foto_selfie_doc_caminho', 'TEXT');
+ensureColumn('locacoes', 'comprovante_residencia_caminho', 'TEXT');
 
 // Parcelas da locação: ao alugar por N períodos (ex: 4 semanas), o sistema gera
 // N parcelas (cada uma com valor e vencimento). É o "financeiro da locação" —
