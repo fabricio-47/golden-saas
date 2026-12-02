@@ -208,6 +208,8 @@ function importar(dados, { simular }) {
 
     // ---------------- locações
     const locsPorCliente = {}; // cliente local -> [{id, data_saida}]
+    const jaMapeadas = new Set((dados.locacoes || []).filter((l) => getMap('locacao', l.ext)).map((l) => String(l.ext)));
+    const getMapAntes = (ext) => jaMapeadas.has(String(ext));
     for (const l of dados.locacoes || []) {
       const clienteId = clientePorExt[String(l.cliente_ext)] || null;
       const uid = unidadePorExt[String(l.veiculo_ext)] || null;
@@ -271,7 +273,7 @@ function importar(dados, { simular }) {
         }
         setMap('locacao', l.ext, locId);
       }
-      if (clienteId) (locsPorCliente[clienteId] = locsPorCliente[clienteId] || []).push({ id: locId, ext: l.ext, data_saida: data(l.data_saida) || '', semParcelas, plano: l });
+      if (clienteId) (locsPorCliente[clienteId] = locsPorCliente[clienteId] || []).push({ id: locId, ext: l.ext, data_saida: data(l.data_saida) || '', semParcelas, plano: l, nova: !getMapAntes(l.ext) });
     }
 
     // ---------------- parcelas (recebimentos do WSYS não têm a locação: liga pelo cliente + data)
@@ -309,23 +311,36 @@ function importar(dados, { simular }) {
         r.parcelas.valor_pago += n(p.valor_recebido) || valor;
       }
     }
-    // Locação sem nenhum recebimento no WSYS: gera as parcelas pelo plano dela (valor × quantidade a partir do 1º vencimento).
+    // Parcelas pelo plano da locação (valor × quantidade a partir do 1º vencimento):
+    // - locação sem nenhum recebimento no WSYS: gera todas;
+    // - locação nova nesta importação que só tem as parcelas já pagas no WSYS: completa
+    //   as que faltam (pula vencimento que já existe), pra não ficar contrato sem parcela em aberto.
     for (const lista of Object.values(locsPorCliente)) {
       for (const a of lista) {
-        if (a.semParcelas || a.temParcela) continue;
-        if (db.prepare("SELECT COUNT(*) c FROM locacao_parcelas WHERE locacao_id=? AND origem IS NULL").get(a.id).c > 0) continue;
+        if (a.semParcelas) continue;
         const qtd = n(a.plano.parcelas_financeiro);
         const valor = n(a.plano.valor_parcela_financeiro);
         const ini = data(a.plano.data_vencimento_financeiro);
         if (!qtd || !valor || !ini) continue;
+        const existentes = db.prepare('SELECT numero, vencimento FROM locacao_parcelas WHERE locacao_id=? AND origem IS NULL').all(a.id);
+        if (existentes.length && !(a.temParcela && a.nova)) continue;
+        if (existentes.length >= qtd) continue;
+        const vencs = new Set(existentes.map((x) => x.vencimento));
+        const nums = new Set(existentes.map((x) => Number(x.numero)));
         const dias = DIAS[PERIODO[a.plano.forma_locacao]] || 7;
+        let geradas = 0;
         for (let k = 0; k < qtd; k++) {
           const d = new Date(ini + 'T00:00:00');
           d.setDate(d.getDate() + k * dias);
-          db.prepare('INSERT INTO locacao_parcelas (locacao_id, numero, valor, vencimento) VALUES (?,?,?,?)').run(a.id, k + 1, valor, d.toISOString().slice(0, 10));
+          const venc = d.toISOString().slice(0, 10);
+          if (vencs.has(venc) || nums.has(k + 1)) continue;
+          db.prepare('INSERT INTO locacao_parcelas (locacao_id, numero, valor, vencimento) VALUES (?,?,?,?)').run(a.id, k + 1, valor, venc);
           r.parcelas.geradas_pelo_plano++;
+          geradas++;
         }
-        aviso(`Locação ${a.ext}: sem recebimentos no WSYS — ${qtd} parcelas geradas pelo plano.`);
+        aviso(existentes.length
+          ? `Locação ${a.ext}: ${existentes.length} parcela(s) paga(s) vieram do WSYS e ${geradas} em aberto foram geradas pelo plano.`
+          : `Locação ${a.ext}: sem recebimentos no WSYS — ${geradas} parcelas geradas pelo plano.`);
       }
     }
     // valor_combinado = soma das parcelas importadas
