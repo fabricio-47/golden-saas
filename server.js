@@ -263,6 +263,22 @@ function registrarEntradaCaixa(valor, vendaId, descricao, usuarioId) {
     .run(valor, vendaId || null, descricao || null, usuarioId || null);
 }
 
+// ---------------- Frota: nome do modelo sempre no mesmo padrão ----------------
+// Salva em MAIÚSCULAS, sem espaço sobrando ("golden  city " -> "GOLDEN CITY"), e
+// não deixa existir dois modelos com o mesmo nome (ignora acento, caixa e o
+// "GOLDEN"/"GOLD" da marca).
+function padraoNomeModelo(nome) {
+  return String(nome || '').replace(/\s+/g, ' ').trim().toUpperCase();
+}
+// Mesma chave do importador do WSYS: "GOLDEN CITY" = "City", "X13 GOLD" = "X13".
+function chaveNomeModelo(nome) {
+  return padraoNomeModelo(nome).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\b(GOLDEN|GOLD)\b/g, '').replace(/[^A-Z0-9]/g, '');
+}
+function modeloComMesmoNome(nome, exceto) {
+  const chave = chaveNomeModelo(nome);
+  return db.prepare('SELECT id, identificacao FROM frota').all().find((f) => f.id !== exceto && chaveNomeModelo(f.identificacao) === chave) || null;
+}
+
 // ---------------- Abertura / fechamento de caixa (sessões) ----------------
 const FORMAS_CAIXA = ['dinheiro', 'pix', 'debito', 'credito', 'outros'];
 // Só estas valem como forma de pagamento em venda/O.S.; 'outros' (boleto etc.) vem da locação.
@@ -4136,6 +4152,11 @@ async function handler(req, res) {
       if (!body.identificacao || !body.identificacao.trim()) {
         return send(res, 400, frotaFormPage({ user, flash: { type: 'error', message: 'Informe o nome do modelo.' }, moto: body, csrfToken: session.csrfToken }));
       }
+      const repetidoNovo = modeloComMesmoNome(body.identificacao);
+      if (repetidoNovo) {
+        return send(res, 400, frotaFormPage({ user, flash: { type: 'error', message: `Já existe o modelo "${repetidoNovo.identificacao}". Não crie outro com o mesmo nome: cadastre as motos novas dentro dele (Motos > adicionar).` }, moto: body, csrfToken: session.csrfToken }));
+      }
+      body.identificacao = padraoNomeModelo(body.identificacao);
       const qtd = toIntOrNull(body.quantidade_total);
       db.prepare(
         `INSERT INTO frota (identificacao, modelo, cor, quantidade_total, valor_diaria, valor_semanal, valor_mensal, observacoes, marca)
@@ -4163,6 +4184,12 @@ async function handler(req, res) {
         setFlash(session.sessionId, 'error', 'Informe o nome do modelo.');
         return redirect(res, '/frota/' + m.id + '/editar');
       }
+      const repetidoEd = modeloComMesmoNome(body.identificacao, moto.id);
+      if (repetidoEd) {
+        setFlash(session.sessionId, 'error', `Já existe o modelo "${repetidoEd.identificacao}". Use outro nome ou junte os dois modelos em Motos > Juntar.`);
+        return redirect(res, '/frota/' + m.id + '/editar');
+      }
+      body.identificacao = padraoNomeModelo(body.identificacao);
       const qtd = toIntOrNull(body.quantidade_total);
       const pedida = qtd && qtd > 0 ? qtd : 1;
       // Não deixar a quantidade total ficar abaixo do que já está em uso (alugadas + manutenção).

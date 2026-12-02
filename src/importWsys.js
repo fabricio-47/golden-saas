@@ -34,8 +34,8 @@ const normNome = (v) =>
     .toUpperCase()
     .replace(/\s+/g, ' ')
     .trim();
-// "GOLDEN CITY", "City", "CITY" -> "CITY"; "x13 gold" -> "X13GOLD"
-const normModelo = (v) => normNome(v).replace(/\bGOLDEN\b/g, '').replace(/[^A-Z0-9]/g, '');
+// "GOLDEN CITY", "City", "CITY" -> "CITY"; "x13 gold", "X13" -> "X13" (mesma moto)
+const normModelo = (v) => normNome(v).replace(/\b(GOLDEN|GOLD)\b/g, '').replace(/[^A-Z0-9]/g, '');
 // Datas: aceita "2026-11-17", "2026-11-17 10:00:00" e "17/11/2026".
 const data = (v) => {
   const s = t(v);
