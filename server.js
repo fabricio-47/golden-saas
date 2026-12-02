@@ -2933,10 +2933,12 @@ async function handler(req, res) {
     }
 
     if (pathname === '/servicos/novo' && method === 'GET') {
+      if (!hasManagementAccess(user)) return forbidden(res); // cadastro de serviço: só Direção/Gerência
       return send(res, 200, tipoServicoFormPage({ user, flash: takeFlash(session.sessionId), servico: null, csrfToken: session.csrfToken }));
     }
 
     if (pathname === '/servicos' && method === 'POST') {
+      if (!hasManagementAccess(user)) return forbidden(res); // cadastro de serviço: só Direção/Gerência
       const valor = toFloatOrNull(body.valor);
       if (!body.nome || !body.nome.trim() || valor === null) {
         return send(res, 400, tipoServicoFormPage({ user, flash: { type: 'error', message: 'Nome e valor são obrigatórios.' }, servico: body, csrfToken: session.csrfToken }));
@@ -2947,12 +2949,14 @@ async function handler(req, res) {
     }
 
     if ((m = matchRoute('/servicos/:id/editar', pathname)) && method === 'GET') {
+      if (!hasManagementAccess(user)) return forbidden(res); // cadastro de serviço: só Direção/Gerência
       const servico = db.prepare('SELECT * FROM tipos_servico WHERE id = ?').get(m.id);
       if (!servico) return notFound(res);
       return send(res, 200, tipoServicoFormPage({ user, flash: takeFlash(session.sessionId), servico, csrfToken: session.csrfToken }));
     }
 
     if ((m = matchRoute('/servicos/:id', pathname)) && method === 'POST') {
+      if (!hasManagementAccess(user)) return forbidden(res); // cadastro de serviço: só Direção/Gerência
       const servico = db.prepare('SELECT * FROM tipos_servico WHERE id = ?').get(m.id);
       if (!servico) return notFound(res);
       const valor = toFloatOrNull(body.valor);

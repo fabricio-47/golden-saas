@@ -2,13 +2,16 @@
 
 const { layout } = require('./layout');
 const { escapeHtml, formatMoney } = require('../utils');
+const { hasManagementAccess } = require('../roles');
 
 function tiposServicoListPage({ user, flash, servicos }) {
+  // Criar/editar serviço (e o valor dele) é só para Direção/Gerência.
+  const gestor = hasManagementAccess(user);
   const rows = servicos
     .map(
       (s) => `
     <tr>
-      <td><a class="link-btn" href="/servicos/${s.id}/editar">${escapeHtml(s.nome)}</a></td>
+      <td>${gestor ? `<a class="link-btn" href="/servicos/${s.id}/editar">${escapeHtml(s.nome)}</a>` : escapeHtml(s.nome)}</td>
       <td>${escapeHtml(s.categoria || '-')}</td>
       <td>${formatMoney(s.valor)}</td>
       <td>${s.ativo ? '<span class="badge badge-ok">Ativo</span>' : '<span class="badge badge-desativada">Inativo</span>'}</td>
@@ -27,7 +30,7 @@ function tiposServicoListPage({ user, flash, servicos }) {
           <h1>Tipos de Serviço</h1>
           <p class="subtitle">Catálogo de serviços e valores de mão de obra, usado como sugestão ao preencher uma O.S.</p>
         </div>
-        <a class="btn" href="/servicos/novo">+ Novo Tipo de Serviço</a>
+        ${gestor ? '<a class="btn" href="/servicos/novo">+ Novo Tipo de Serviço</a>' : '<span class="muted">Só a gerência cria ou altera serviços.</span>'}
       </div>
       <div class="card">
         ${
