@@ -57,12 +57,23 @@ function parseFormBody(raw) {
   return obj;
 }
 
+// O banco grava data/hora em UTC: datetime('now') do SQLite gera
+// "AAAA-MM-DD HH:MM:SS" SEM fuso. Sem tratar, isso era lido como hora local e
+// aparecia 3h adiantado. Aqui o formato do SQLite é lido como UTC e tudo é
+// mostrado no horário de Brasília.
+const TZ_BR = 'America/Sao_Paulo';
+const SQLITE_DATETIME = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2}(\.\d+)?)?$/;
+function parseDbDate(value) {
+  const s = String(value).trim();
+  return new Date(SQLITE_DATETIME.test(s) ? s.replace(' ', 'T') + 'Z' : s);
+}
+
 function formatDate(isoString) {
   if (!isoString) return '-';
-  const d = new Date(isoString);
+  const d = parseDbDate(isoString);
   if (isNaN(d.getTime())) return '-';
-  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' }) +
-    ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: TZ_BR }) +
+    ' ' + d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit', timeZone: TZ_BR });
 }
 
 function formatMoney(value) {
@@ -73,9 +84,15 @@ function formatMoney(value) {
 
 function formatDateOnly(isoString) {
   if (!isoString) return '-';
-  const d = new Date(isoString.length <= 10 ? isoString + 'T00:00:00' : isoString);
+  // Só data ("AAAA-MM-DD"): é uma data de calendário, mostra como está.
+  if (isoString.length <= 10) {
+    const d0 = new Date(isoString + 'T00:00:00');
+    if (isNaN(d0.getTime())) return '-';
+    return d0.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  }
+  const d = parseDbDate(isoString);
   if (isNaN(d.getTime())) return '-';
-  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: TZ_BR });
 }
 
 function formatBytes(bytes) {
