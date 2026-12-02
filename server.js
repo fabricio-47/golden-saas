@@ -138,6 +138,14 @@ function takeFlash(sessionId) {
 function getConfigGeral() {
   return db.prepare('SELECT * FROM config_geral WHERE id = 1').get() || {};
 }
+function cartaoConfig() {
+  const c = getConfigGeral();
+  const parcelas = Number(c.cartao_parcelas) >= 1 ? Number(c.cartao_parcelas) : 10;
+  const max = Number(c.cartao_parcelas_max) > parcelas ? Number(c.cartao_parcelas_max) : null;
+  const taxa = c.cartao_taxa_max != null && c.cartao_taxa_max !== '' ? Number(c.cartao_taxa_max) : null;
+  const ativo = !!(max && taxa != null);
+  return { parcelas, parcelasMax: ativo ? max : null, taxaMax: ativo ? taxa : null, parcelasMaxCfg: max, taxaMaxCfg: taxa };
+}
 function senhaCaixaConfigurada() {
   const c = getConfigGeral();
   return !!(c.senha_caixa_hash && c.senha_caixa_salt);
@@ -1882,7 +1890,7 @@ async function handler(req, res) {
         num(p.custo_unitario), num(p.preco_venda), num(p.preco_cartao), p.loja_nome || '',
       ]);
       return enviarCsv(res, `produtos-${dataArquivo()}.csv`,
-        ['Nome', 'Categoria', 'Código de barras', 'Quantidade', 'Estoque mínimo', 'Custo (R$)', 'Preço à vista (R$)', 'Preço 10x cartão (R$)', 'Loja'], rows);
+        ['Nome', 'Categoria', 'Código de barras', 'Quantidade', 'Estoque mínimo', 'Custo (R$)', 'Preço à vista (R$)', 'Preço no cartão (R$)', 'Loja'], rows);
     }
 
     if (pathname === '/estoque/novo' && method === 'GET') {
@@ -4050,7 +4058,7 @@ async function handler(req, res) {
       const pecas = canSeeAllLojas(user)
         ? db.prepare(`SELECT ${colsCp} FROM pecas p ORDER BY p.nome ASC`).all()
         : db.prepare(`SELECT ${colsCp} FROM pecas p WHERE p.loja_id = ? ORDER BY p.nome ASC`).all(user.loja_id);
-      return send(res, 200, consultaPrecoPage({ user, flash: takeFlash(session.sessionId), pecas }));
+      return send(res, 200, consultaPrecoPage({ user, flash: takeFlash(session.sessionId), pecas, cartao: cartaoConfig() }));
     }
 
     // ---------------- CATÁLOGO DIGITAL ----------------
@@ -5482,7 +5490,26 @@ async function handler(req, res) {
         csrfToken: session.csrfToken,
         sessaoAtivo: caixaSessaoAtivo(),
         limiteDiferenca: caixaLimiteDiferenca(),
+        cartao: cartaoConfig(),
       }));
+    }
+
+    if (pathname === '/configuracoes/caixa/cartao' && method === 'POST') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      const parc = Math.round(Number(body.cartao_parcelas));
+      const parcOk = parc >= 1 && parc <= 24 ? parc : 10;
+      const maxTxt = String(body.cartao_parcelas_max || '').trim();
+      const max = Math.round(Number(maxTxt));
+      const maxOk = maxTxt && max > parcOk && max <= 24 ? max : null;
+      const taxa = toFloatOrNull(body.cartao_taxa_max);
+      const taxaOk = taxa != null && taxa >= 0 && taxa <= 100 ? Math.round(taxa * 100) / 100 : null;
+      db.prepare("UPDATE config_geral SET cartao_parcelas = ?, cartao_parcelas_max = ?, cartao_taxa_max = ?, atualizado_em = datetime('now') WHERE id = 1").run(parcOk, maxOk, taxaOk);
+      let msg = `Cartão salvo: até ${parcOk}x sem acréscimo.`;
+      if (maxOk && taxaOk != null) msg = `Cartão salvo: até ${parcOk}x sem acréscimo e ${maxOk}x com ${String(taxaOk).replace('.', ',')}% sobre o preço à vista.`;
+      else if (maxTxt && !maxOk) msg += ` O parcelamento com acréscimo precisa ser maior que ${parcOk}x (máx. 24) — não foi ativado.`;
+      else if (maxOk && taxaOk == null) msg += ' Informe a taxa da maquininha para ativar o parcelamento com acréscimo.';
+      setFlash(session.sessionId, 'success', msg);
+      return redirect(res, '/configuracoes/caixa');
     }
 
     if (pathname === '/configuracoes/caixa/sessao' && method === 'POST') {

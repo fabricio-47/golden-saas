@@ -199,7 +199,7 @@ function entradaEstoqueFormPage({ user, flash, pecas, csrfToken, lojas, lojaFixa
                   <input type="number" id="preco_venda" name="preco_venda" min="0" step="0.01">
                 </div>
                 <div class="field">
-                  <label for="preco_cartao">Preço em 10x no cartão (R$)</label>
+                  <label for="preco_cartao">Preço no cartão — parcelado sem acréscimo (R$)</label>
                   <input type="number" id="preco_cartao" name="preco_cartao" min="0" step="0.01">
                 </div>
               </div>
@@ -347,7 +347,7 @@ function pecaFormPage({ user, flash, peca, csrfToken, lojas, lojaFixaNome, forne
               <input type="number" id="preco_venda" name="preco_venda" min="0" step="0.01" required value="${peca ? peca.preco_venda : ''}">
             </div>
             <div class="field">
-              <label for="preco_cartao">Preço em 10x no cartão (R$)</label>
+              <label for="preco_cartao">Preço no cartão — parcelado sem acréscimo (R$)</label>
               <input type="number" id="preco_cartao" name="preco_cartao" min="0" step="0.01" value="${peca && peca.preco_cartao != null ? peca.preco_cartao : ''}">
             </div>
             <div class="field">

@@ -5,7 +5,8 @@ const { escapeHtml } = require('../utils');
 
 // Tela de CONSULTA DE PREÇO: calculadora de balcão, 100% no navegador.
 // Não salva nada, não baixa estoque, não precisa de cliente. Só soma e mostra.
-function consultaPrecoPage({ user, flash, pecas }) {
+function consultaPrecoPage({ user, flash, pecas, cartao = { parcelas: 10, parcelasMax: null, taxaMax: null } }) {
+  const cartaoJson = JSON.stringify({ parcelas: cartao.parcelas, parcelasMax: cartao.parcelasMax, taxaMax: cartao.taxaMax });
   const produtosJson = JSON.stringify(
     (pecas || []).map((p) => ({
       id: p.id,
@@ -181,9 +182,17 @@ function consultaPrecoPage({ user, flash, pecas }) {
           inp.value = '';
           cpRender();
         }
+        var CP_CARTAO = ${cartaoJson};
         function cpPrecosHtml(prod) {
           var linhas = '<b>À vista/dinheiro: ' + cpMoney(prod.preco) + '</b>';
-          if (prod.cartao != null) linhas += '<br>10x no cartão: ' + cpMoney(prod.cartao) + ' <span style="color:#777;">(' + cpMoney(prod.cartao / 10) + '/mês)</span>';
+          var n = CP_CARTAO.parcelas || 10;
+          if (prod.cartao != null) linhas += '<br>' + n + 'x no cartão: ' + cpMoney(prod.cartao) + ' <span style="color:#777;">(' + n + 'x de ' + cpMoney(prod.cartao / n) + ')</span>';
+          if (CP_CARTAO.parcelasMax && CP_CARTAO.taxaMax != null && prod.preco > 0) {
+            // Parcelamento com acréscimo: preço À VISTA + taxa (o preço do cartão já embute margem).
+            var tot = Math.round(prod.preco * (1 + CP_CARTAO.taxaMax / 100) * 100) / 100;
+            var m = CP_CARTAO.parcelasMax;
+            linhas += '<br>' + m + 'x no cartão: ' + cpMoney(tot) + ' <span style="color:#777;">(' + m + 'x de ' + cpMoney(tot / m) + ')</span>';
+          }
           return linhas;
         }
         var CP_CORES_HEX = { preto: '#111', branco: '#f4f4f4', cinza: '#9aa0a6', prata: '#c8ccd0', vermelho: '#d1352a', azul: '#2a63d1', verde: '#2a9d4a', amarelo: '#e5c010', laranja: '#e8731a', rosa: '#e86aa8', roxo: '#7a3fb0', carbono: '#2a2a2a', marrom: '#7a4a1a', dourado: '#c9a227', vinho: '#6e1a2a', bege: '#d8c9a8' };

@@ -568,6 +568,12 @@ db.exec(`
 db.exec('INSERT OR IGNORE INTO config_geral (id) VALUES (1)');
 
 // Configuração padrão das etiquetas de código de barras (vale para todos os PCs).
+// Cartão de crédito: parcelas sem acréscimo (o "Preço no cartão" do produto é
+// dividido por elas) e, opcional, um parcelamento maior com acréscimo calculado
+// sobre o preço À VISTA + taxa da maquininha. Sem taxa definida, não aparece.
+ensureColumn('config_geral', 'cartao_parcelas', 'INTEGER NOT NULL DEFAULT 10');
+ensureColumn('config_geral', 'cartao_parcelas_max', 'INTEGER');
+ensureColumn('config_geral', 'cartao_taxa_max', 'REAL');
 ensureColumn('config_geral', 'etq_largura_mm', 'REAL NOT NULL DEFAULT 50');
 ensureColumn('config_geral', 'etq_altura_mm', 'REAL NOT NULL DEFAULT 30');
 ensureColumn('config_geral', 'etq_mostrar_nome', 'INTEGER NOT NULL DEFAULT 1');

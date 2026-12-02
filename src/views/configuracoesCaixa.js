@@ -3,7 +3,7 @@
 const { layout } = require('./layout');
 const { formatMoney } = require('../utils');
 
-function configCaixaPage({ user, flash, senhaConfigurada, csrfToken, sessaoAtivo = false, limiteDiferenca = 10 }) {
+function configCaixaPage({ user, flash, senhaConfigurada, csrfToken, sessaoAtivo = false, limiteDiferenca = 10, cartao = { parcelas: 10 } }) {
   const statusBadge = senhaConfigurada
     ? '<span class="badge badge-ok">Senha configurada</span>'
     : '<span class="badge badge-desativada">Sem senha definida</span>';
@@ -47,6 +47,34 @@ function configCaixaPage({ user, flash, senhaConfigurada, csrfToken, sessaoAtivo
             </div>
           </div>
           <div class="actions-row"><button class="btn" type="submit">Salvar</button></div>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2 style="margin-top:0;">Cartão de crédito (parcelamento)</h2>
+        <p class="muted" style="margin-top:-4px;">
+          O <strong>Preço no cartão</strong> de cada produto é dividido nas parcelas sem acréscimo.
+          Para oferecer mais parcelas com acréscimo, informe quantas e a taxa da maquininha: o total é o
+          <strong>preço à vista + taxa</strong>. Sem taxa, essa opção não aparece.
+          Os valores aparecem na <a class="link-btn" href="/consulta-preco">Consulta de preço</a>.
+        </p>
+        <form method="POST" action="/configuracoes/caixa/cartao">
+          <input type="hidden" name="csrf" value="${csrfToken}">
+          <div class="form-grid">
+            <div class="field">
+              <label for="cartao_parcelas">Máx. parcelas sem acréscimo</label>
+              <input type="number" id="cartao_parcelas" name="cartao_parcelas" min="1" max="24" step="1" value="${Number(cartao.parcelas) || 10}">
+            </div>
+            <div class="field">
+              <label for="cartao_parcelas_max">Parcelamento com acréscimo (nº de parcelas)</label>
+              <input type="number" id="cartao_parcelas_max" name="cartao_parcelas_max" min="2" max="24" step="1" value="${cartao.parcelasMaxCfg || ''}" placeholder="Ex.: 18 (vazio = não oferece)">
+            </div>
+            <div class="field">
+              <label for="cartao_taxa_max">Taxa da maquininha nessa opção (%)</label>
+              <input type="number" id="cartao_taxa_max" name="cartao_taxa_max" min="0" max="100" step="0.01" value="${cartao.taxaMaxCfg != null ? cartao.taxaMaxCfg : ''}" placeholder="Taxa total cobrada">
+            </div>
+          </div>
+          <div class="actions-row"><button class="btn" type="submit">Salvar cartão</button></div>
         </form>
       </div>
 
