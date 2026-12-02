@@ -38,6 +38,11 @@ function buildNfePayload(venda, itens, cliente, config) {
     erros.push(`Nenhum token da Focus configurado para o ambiente "${creds.ambiente}". Ajuste em Configurações → Fiscal.`);
   }
 
+  const cnpjEmitente = soDigitos(config.cnpj_emitente);
+  if (cnpjEmitente.length !== 14) {
+    erros.push('CNPJ do emitente não configurado (ou inválido). Preencha em Configurações → Fiscal com o mesmo CNPJ da empresa cadastrada na Focus.');
+  }
+
   const mercadorias = itensMercadoria(itens);
   if (mercadorias.length === 0) {
     erros.push('A venda não tem itens de mercadoria (peça ou veículo) para emitir NF-e.');
@@ -92,6 +97,7 @@ function buildNfePayload(venda, itens, cliente, config) {
     : cliente && cliente.nome;
 
   const nfe = {
+    cnpj_emitente: cnpjEmitente || undefined,
     natureza_operacao: config.natureza_operacao || 'Venda de mercadoria',
     data_emissao: dataEmissaoISO(),
     tipo_documento: 1, // 1 = saída

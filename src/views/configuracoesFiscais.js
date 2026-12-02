@@ -83,6 +83,10 @@ function configFiscalPage({ user, flash, config, csrfToken }) {
           <h2>Dados da operação</h2>
           <div class="form-grid">
             <div class="field">
+              <label for="cnpj_emitente">CNPJ do emitente *</label>
+              <input type="text" id="cnpj_emitente" name="cnpj_emitente" value="${escapeHtml(c.cnpj_emitente || '')}" placeholder="O mesmo CNPJ da empresa cadastrada na Focus" inputmode="numeric">
+            </div>
+            <div class="field">
               <label for="regime_tributario">Regime tributário *</label>
               <select id="regime_tributario" name="regime_tributario">
                 <option value="1" ${Number(c.regime_tributario) === 1 ? 'selected' : ''}>1 — Simples Nacional</option>

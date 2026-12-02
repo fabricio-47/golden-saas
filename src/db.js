@@ -448,6 +448,9 @@ db.exec(`
   );
 `);
 db.exec("INSERT OR IGNORE INTO config_fiscal (id, ambiente) VALUES (1, 'homologacao')");
+// CNPJ do emitente: a Focus exige `cnpj_emitente` na NF-e e confere com a
+// empresa dona do token — sem ele recusa com "CNPJ do emitente não autorizado".
+ensureColumn('config_fiscal', 'cnpj_emitente', 'TEXT');
 
 // Campos fiscais dos produtos (peças). Nulos por padrão; o contador preenche.
 ensureColumn('pecas', 'ncm', 'TEXT');
