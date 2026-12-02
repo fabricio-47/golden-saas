@@ -332,6 +332,8 @@ function locacoesListPage({ user, flash, locacoes, filtro, modelos = [] }) {
         <div class="field" style="margin:0;"><label>até</label><input type="date" name="ate" value="${esc(filtro.ate || '')}"></div>
         <button class="btn btn-sm" type="submit">Filtrar</button>
         <a class="btn btn-sm btn-secondary" href="/locacoes/exportar.csv?${new URLSearchParams(filtro).toString()}">Exportar CSV</a>
+        <button type="button" class="btn btn-sm btn-secondary" onclick="window.print()">Relatório PDF</button>
+        <a class="btn btn-sm" href="/locacoes/nova" style="margin-left:auto;">+ Nova locação</a>
       </form>
       <div class="card">${tabela(['ID', 'Ocorr.', 'Cliente', 'Modelo', 'Placa/chassi', 'Saída', 'Retorno', 'Valor total', 'Em aberto', 'Status'], linhas, 'Nenhuma locação encontrada.')}</div>`,
   });

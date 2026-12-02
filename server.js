@@ -4055,7 +4055,9 @@ async function handler(req, res) {
     if (pathname === '/frota' || pathname.startsWith('/frota/')) {
       if (!locacaoAtiva()) return notFound(res);
     }
-    if (pathname === '/frota' && method === 'GET') {
+    // /locacoes/nova = mesma tela da frota, no modo "Nova locação" (igual ao WSYS:
+    // escolhe o veículo num campo só, de qualquer modelo).
+    if ((pathname === '/frota' || pathname === '/locacoes/nova') && method === 'GET') {
       const modelos = db.prepare('SELECT * FROM frota WHERE ativo = 1 ORDER BY identificacao ASC').all();
       const locAtivas = db.prepare(
         `SELECT l.*, c.nome AS cliente_nome FROM locacoes l
@@ -4096,7 +4098,7 @@ async function handler(req, res) {
       }
       const clientes = db.prepare('SELECT id, nome FROM clientes ORDER BY nome ASC').all();
       const ar = db.prepare('SELECT COALESCE(SUM(valor),0) t, COUNT(*) c FROM locacao_parcelas WHERE pago = 0 AND valor > 0').get();
-      return send(res, 200, frotaPainelPage({ user, flash: takeFlash(session.sessionId), modelos, clientes, csrfToken: session.csrfToken, podeGerenciar: gestaoLocacao(user), totalReceber: ar.t, qtdPendentes: ar.c, prefill }));
+      return send(res, 200, frotaPainelPage({ user, flash: takeFlash(session.sessionId), modelos, clientes, csrfToken: session.csrfToken, podeGerenciar: gestaoLocacao(user), totalReceber: ar.t, qtdPendentes: ar.c, prefill, novaLocacao: pathname === '/locacoes/nova' }));
     }
     if (pathname === '/frota/cobranca' && method === 'GET') {
       if (!gestaoLocacao(user)) return forbidden(res);
@@ -4316,6 +4318,7 @@ async function handler(req, res) {
       const msgParc = parcelas.length > 1 ? ` (${parcelas.length} parcelas geradas)` : '';
       const msgOc = nOc ? ` ${nOc} ocorrência(s) registrada(s).` : '';
       setFlash(session.sessionId, 'success', `Locação registrada — "${modelo.identificacao}" entregue.${msgParc}${msgOc}`);
+      if (body.voltar === 'locacoes') return redirect(res, body.criar_outro === '1' ? '/locacoes/nova' : `/locacoes/${locId}`);
       if (body.criar_outro === '1') {
         const ainda = db.prepare("SELECT COUNT(*) c FROM locacoes WHERE frota_id=? AND status='ativa'").get(m.id).c;
         if ((modelo.quantidade_total || 0) - ainda - (modelo.em_manutencao || 0) > 0) return redirect(res, '/frota?alugar=' + m.id);

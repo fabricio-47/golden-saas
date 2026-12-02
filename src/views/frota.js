@@ -98,7 +98,7 @@ const PERIODO_SCRIPT = `
   if(document.readyState!=='loading') frPeriodoInit(); else document.addEventListener('DOMContentLoaded', frPeriodoInit);
 `;
 
-function frotaPainelPage({ user, flash, modelos, clientes, csrfToken, podeGerenciar = true, totalReceber = 0, qtdPendentes = 0, prefill = null }) {
+function frotaPainelPage({ user, flash, modelos, clientes, csrfToken, podeGerenciar = true, totalReceber = 0, qtdPendentes = 0, prefill = null, novaLocacao = false }) {
   const hojeStr = new Date().toLocaleDateString('en-CA');
   modelos = modelos || [];
   // Calcula aqui, a partir das locações ativas, pra o contador grande bater
@@ -204,6 +204,7 @@ function frotaPainelPage({ user, flash, modelos, clientes, csrfToken, podeGerenc
           <form method="POST" action="/frota/${m.id}/alugar" enctype="multipart/form-data" onsubmit="return frSubmitAlugar(event, this);">
             <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
             <input type="hidden" name="criar_outro" value="">
+            <input type="hidden" name="voltar" value="${novaLocacao ? 'locacoes' : ''}">
             <input type="hidden" name="agendamento_id" value="">
             <div class="fr-tabs">
               <button type="button" class="fr-tab ativo" data-tab="info">Informações da Locação</button>
@@ -316,7 +317,7 @@ function frotaPainelPage({ user, flash, modelos, clientes, csrfToken, podeGerenc
             <div class="actions-row" style="margin-top:10px;">
               <button class="btn" type="submit">Criar</button>
               <button class="btn btn-secondary" type="submit" onclick="this.form.criar_outro.value='1'">Salvar e criar outro</button>
-              <button type="button" class="btn btn-secondary" onclick="frFecharAlugar(${m.id})">Cancelar</button>
+              <button type="button" class="btn btn-secondary" onclick="${novaLocacao ? "location.href='/locacoes'" : `frFecharAlugar(${m.id})`}">Cancelar</button>
             </div>
           </form>
         </div>
@@ -341,15 +342,17 @@ function frotaPainelPage({ user, flash, modelos, clientes, csrfToken, podeGerenc
       </style>
       <div class="page-header">
         <div>
-          <h1>Frota de locação</h1>
+          <h1>${novaLocacao ? 'Nova locação' : 'Frota de locação'}</h1>
           <p class="subtitle">Cada modelo tem uma quantidade. A moto específica (chassi + foto) é registrada na hora de alugar.</p>
         </div>
         <div class="actions-row" style="gap:8px;margin:0;">
+          ${novaLocacao ? '<a class="btn btn-secondary" href="/locacoes">Voltar para Locações</a>' : ''}
+          ${!novaLocacao ? '<a class="btn" href="/locacoes/nova">+ Nova locação</a>' : ''}
           ${podeGerenciar ? '<a class="btn btn-secondary" href="/frota/cobranca">Cobrança</a>' : ''}
-          ${podeGerenciar ? '<a class="btn" href="/frota/nova">+ Novo modelo</a>' : ''}
+          ${podeGerenciar && !novaLocacao ? '<a class="btn btn-secondary" href="/frota/nova">+ Novo modelo</a>' : ''}
         </div>
       </div>
-      <div class="stat-grid">
+      <div class="stat-grid"${novaLocacao ? ' style="display:none;"' : ''}>
         <div class="stat-card"><div class="num">${totDisp}</div><div class="label">Disponíveis</div></div>
         <div class="stat-card"><div class="num">${totAlug}</div><div class="label">Alugadas</div></div>
         <div class="stat-card"><div class="num">${totManut}</div><div class="label">Em manutenção</div></div>
@@ -363,7 +366,47 @@ function frotaPainelPage({ user, flash, modelos, clientes, csrfToken, podeGerenc
             : ''
         }
       </div>
+${novaLocacao ? `
+      <div class="card">
+        <div class="form-grid">
+          <div class="field">
+            <label for="nl_veiculo">Veículo *</label>
+            <select id="nl_veiculo" onchange="nlEscolher(this)">
+              <option value="">Selecione a moto que está saindo...</option>
+              ${modelos
+                .filter((m) => m.disponiveis > 0)
+                .map((m) =>
+                  m.qtd_unidades
+                    ? `<optgroup label="${escapeHtml(m.identificacao)}">${(m.unidades_disp || [])
+                        .map((u) => `<option value="${m.id}:${u.id}">${escapeHtml([m.identificacao, u.placa, u.chassi, u.cor].filter(Boolean).join(' · '))}</option>`)
+                        .join('')}</optgroup>`
+                    : `<option value="${m.id}:">${escapeHtml(m.identificacao)} (informar chassi)</option>`
+                )
+                .join('')}
+            </select>
+            <small class="muted">Só aparecem motos disponíveis (não locadas, fora de manutenção).</small>
+          </div>
+        </div>
+        <div id="nl_form"></div>
+      </div>` : ''}
+      <div id="fr_lista"${novaLocacao ? ' style="display:none;"' : ''}>
       ${modelos.length ? cards : '<div class="card"><div class="empty">Nenhum modelo na frota ainda. Clique em "Novo modelo" pra cadastrar o primeiro.</div></div>'}
+      </div>
+      ${novaLocacao ? `<script>
+        var nlAtual = null;
+        function nlEscolher(sel){
+          var v = sel.value.split(':'); var mod = v[0], uni = v[1];
+          var alvo = document.getElementById('nl_form');
+          if (nlAtual && nlAtual.id !== 'fr_alugar_' + mod) { nlAtual.style.display = 'none'; document.getElementById('fr_lista').appendChild(nlAtual); nlAtual = null; }
+          if (!mod) return;
+          var box = document.getElementById('fr_alugar_' + mod);
+          if (!box) return;
+          alvo.appendChild(box); box.style.display = 'block'; nlAtual = box;
+          var h3 = box.querySelector('h3'); if (h3) h3.style.display = 'none';
+          var su = box.querySelector('select[name=unidade_id]');
+          if (su && uni) { su.value = uni; su.dispatchEvent(new Event('change', { bubbles: true })); su.closest('.field').style.display = 'none'; }
+        }
+      </script>` : ''}
       <script>
         function frAbrirAlugar(id){ var b=document.getElementById('fr_alugar_'+id); if(b){ b.style.display='block'; b.scrollIntoView({behavior:'smooth',block:'nearest'}); } }
         // Abas do formulário (Informações / Assinaturas / Ocorrências)
