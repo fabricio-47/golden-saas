@@ -95,6 +95,7 @@ const { financeiroResumoPage } = require('./src/views/financeiro');
 const { orcamentosListPage, orcamentoFormPage, orcamentoShowPage } = require('./src/views/orcamentos');
 const { relatoriosPage } = require('./src/views/relatorios');
 const { minhasComissoesPage } = require('./src/views/minhasComissoes');
+const { comissaoTabelaPage } = require('./src/views/comissaoTabela');
 const { contasPagarListPage, contaPagarFormPage } = require('./src/views/contasPagar');
 const { contasReceberListPage, contaReceberFormPage } = require('./src/views/contasReceber');
 const { vendasListPage, vendaFormPage, vendaShowPage } = require('./src/views/vendas');
@@ -1166,11 +1167,14 @@ function relatorioPeriodo(url) {
 function calcularComissoes(user, de, ate, { todasLojas = false } = {}) {
   const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
   const pct = (v) => (v != null && v !== '' ? Number(v) || 0 : 0);
+  const faixas = db.prepare('SELECT valor_minimo, comissao FROM comissao_faixas ORDER BY valor_minimo DESC').all();
+  // Tabela: vale a maior faixa cujo mínimo o preço da moto alcança; abaixo da menor faixa = 0.
+  const comissaoPorFaixa = (preco) => { const f = faixas.find((x) => (Number(preco) || 0) >= x.valor_minimo); return f ? f.comissao : 0; };
   const vendedores = new Map();
   const get = (u) => {
     if (!vendedores.has(u.id)) {
       vendedores.set(u.id, {
-        id: u.id, nome: u.name,
+        id: u.id, nome: u.name, modoMoto: u.comissao_moto_modo === 'tabela' ? 'tabela' : 'pct', cMotoTabela: 0, qtdMoto: 0,
         pctMoto: pct(u.comissao_moto_pct), pctLoc: pct(u.comissao_locacao_pct), pctSeg: pct(u.comissao_seguro_pct),
         baseMoto: 0, baseSeg: 0, baseLoc: 0, itens: [],
       });
@@ -1179,7 +1183,7 @@ function calcularComissoes(user, de, ate, { todasLojas = false } = {}) {
   };
   const itens = db.prepare(
     `SELECT vi.*, v.numero, v.loja_id, v.finalizada_at, c.nome AS cliente_nome, p.categoria AS peca_categoria,
-            u.id AS u_id, u.name AS u_name, u.comissao_moto_pct, u.comissao_locacao_pct, u.comissao_seguro_pct
+            u.id AS u_id, u.name AS u_name, u.comissao_moto_pct, u.comissao_moto_modo, u.comissao_locacao_pct, u.comissao_seguro_pct
      FROM venda_itens vi
      JOIN vendas v ON v.id = vi.venda_id
      JOIN users u ON u.id = v.vendedor_id
@@ -1196,14 +1200,21 @@ function calcularComissoes(user, de, ate, { todasLojas = false } = {}) {
     const ehSeguro = nome.includes('SEGURO');
     const ehMoto = !ehSeguro && (!!it.bicicleta_id || cat.includes('scooter') || cat.includes('moto'));
     if (!ehMoto && !ehSeguro) continue;
-    const vd = get({ id: it.u_id, name: it.u_name, comissao_moto_pct: it.comissao_moto_pct, comissao_locacao_pct: it.comissao_locacao_pct, comissao_seguro_pct: it.comissao_seguro_pct });
+    const vd = get({ id: it.u_id, name: it.u_name, comissao_moto_pct: it.comissao_moto_pct, comissao_moto_modo: it.comissao_moto_modo, comissao_locacao_pct: it.comissao_locacao_pct, comissao_seguro_pct: it.comissao_seguro_pct });
+    if (ehMoto && vd.modoMoto === 'tabela') {
+      const qtd = Number(it.quantidade) || 1;
+      const valor = r2(qtd * comissaoPorFaixa(it.preco_unitario));
+      vd.baseMoto += sub; vd.cMotoTabela += valor; vd.qtdMoto += qtd;
+      vd.itens.push({ tipo: 'Moto', ref: it.numero, cliente: it.cliente_nome, descricao: it.nome_peca, data: it.finalizada_at, base: sub, pct: 'tabela', valor, pago: true });
+      continue;
+    }
     const p = ehMoto ? vd.pctMoto : vd.pctSeg;
     if (ehMoto) vd.baseMoto += sub; else vd.baseSeg += sub;
     vd.itens.push({ tipo: ehMoto ? 'Moto' : 'Seguro', ref: it.numero, cliente: it.cliente_nome, descricao: it.nome_peca, data: it.finalizada_at, base: sub, pct: p, valor: r2(sub * p / 100), pago: true });
   }
   const locs = db.prepare(
     `SELECT l.id, l.data_saida, c.nome AS cliente_nome, f.identificacao AS modelo, pc.valor AS parcela_valor, pc.pago AS parcela_paga,
-            u.id AS u_id, u.name AS u_name, u.comissao_moto_pct, u.comissao_locacao_pct, u.comissao_seguro_pct
+            u.id AS u_id, u.name AS u_name, u.comissao_moto_pct, u.comissao_moto_modo, u.comissao_locacao_pct, u.comissao_seguro_pct
      FROM locacoes l
      JOIN users u ON u.id = l.vendedor_id
      LEFT JOIN clientes c ON c.id = l.cliente_id
@@ -1213,14 +1224,14 @@ function calcularComissoes(user, de, ate, { todasLojas = false } = {}) {
      ORDER BY l.data_saida ASC, l.id ASC`
   ).all(de, ate);
   for (const l of locs) {
-    const vd = get({ id: l.u_id, name: l.u_name, comissao_moto_pct: l.comissao_moto_pct, comissao_locacao_pct: l.comissao_locacao_pct, comissao_seguro_pct: l.comissao_seguro_pct });
+    const vd = get({ id: l.u_id, name: l.u_name, comissao_moto_pct: l.comissao_moto_pct, comissao_moto_modo: l.comissao_moto_modo, comissao_locacao_pct: l.comissao_locacao_pct, comissao_seguro_pct: l.comissao_seguro_pct });
     const base = r2(l.parcela_valor);
     const paga = !!l.parcela_paga;
     if (paga) vd.baseLoc += base;
     vd.itens.push({ tipo: 'Locação (1ª parcela)', ref: '#' + l.id, cliente: l.cliente_nome, descricao: l.modelo || '', data: l.data_saida, base, pct: vd.pctLoc, valor: paga ? r2(base * vd.pctLoc / 100) : 0, pago: paga });
   }
   const lista = [...vendedores.values()].map((v) => {
-    const cMoto = r2(v.baseMoto * v.pctMoto / 100);
+    const cMoto = v.modoMoto === 'tabela' ? r2(v.cMotoTabela) : r2(v.baseMoto * v.pctMoto / 100);
     const cSeg = r2(v.baseSeg * v.pctSeg / 100);
     const cLoc = r2(v.baseLoc * v.pctLoc / 100);
     return { ...v, baseMoto: r2(v.baseMoto), baseSeg: r2(v.baseSeg), baseLoc: r2(v.baseLoc), cMoto, cSeg, cLoc, total: r2(cMoto + cSeg + cLoc) };
@@ -2945,7 +2956,7 @@ async function handler(req, res) {
       if (dup) { setFlash(session.sessionId, 'error', 'Já existe pagamento de comissão desse vendedor que cobre parte desse período. Cancele o anterior se precisar refazer.'); return redirect(res, volta); }
       const c = comissaoDoVendedor(vendId, de, ate);
       if (!c || c.total <= 0) { setFlash(session.sessionId, 'error', 'Esse vendedor não tem comissão a receber no período.'); return redirect(res, volta); }
-      const detalhe = JSON.stringify({ baseMoto: c.baseMoto, pctMoto: c.pctMoto, cMoto: c.cMoto, baseLoc: c.baseLoc, pctLoc: c.pctLoc, cLoc: c.cLoc, baseSeg: c.baseSeg, pctSeg: c.pctSeg, cSeg: c.cSeg, itens: c.itens });
+      const detalhe = JSON.stringify({ baseMoto: c.baseMoto, modoMoto: c.modoMoto, pctMoto: c.pctMoto, cMoto: c.cMoto, baseLoc: c.baseLoc, pctLoc: c.pctLoc, cLoc: c.cLoc, baseSeg: c.baseSeg, pctSeg: c.pctSeg, cSeg: c.cSeg, itens: c.itens });
       db.prepare('INSERT INTO comissao_pagamentos (vendedor_id, periodo_de, periodo_ate, valor, detalhe, observacoes, pago_por) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(vendId, de, ate, c.total, detalhe, (body.observacoes || '').trim() || null, user.id);
       setFlash(session.sessionId, 'success', `Pagamento de ${formatMoney(c.total)} registrado para ${c.nome}. Aguardando ele confirmar o recebimento com a senha.`);
@@ -2967,6 +2978,37 @@ async function handler(req, res) {
       const pend = db.prepare("SELECT id, valor, periodo_de, periodo_ate FROM comissao_pagamentos WHERE vendedor_id = ? AND status = 'aguardando' ORDER BY id").all(user.id);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       return res.end(JSON.stringify({ pendentes: pend }));
+    }
+
+    // Tabela de comissão por faixa de preço (só Direção/Gerência). Uma linha por faixa: "7000 200".
+    if (pathname === '/comissoes/tabela' && method === 'GET') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      const faixas = db.prepare('SELECT valor_minimo, comissao FROM comissao_faixas ORDER BY valor_minimo ASC').all();
+      return send(res, 200, comissaoTabelaPage({ user, flash: takeFlash(session.sessionId), faixas, csrfToken: session.csrfToken }));
+    }
+    if (pathname === '/comissoes/tabela' && method === 'POST') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      const num = (t) => { const n = Number(String(t).replace(/R\$/gi, '').replace(/\./g, '').replace(',', '.')); return Number.isFinite(n) ? n : NaN; };
+      const linhas = String(body.faixas || '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+      const novas = [];
+      for (const l of linhas) {
+        const partes = l.split(/[\s;=:]+/).filter(Boolean);
+        const a = num(partes[0]), b = num(partes[1]);
+        if (partes.length !== 2 || !(a > 0) || !(b >= 0)) {
+          const faixas = db.prepare('SELECT valor_minimo, comissao FROM comissao_faixas ORDER BY valor_minimo ASC').all();
+          return send(res, 400, comissaoTabelaPage({ user, flash: { type: 'error', message: `Linha inválida: "${l}". Use "preço comissão", por exemplo: 7000 200.` }, faixas, texto: body.faixas, csrfToken: session.csrfToken }));
+        }
+        novas.push([a, b]);
+      }
+      if (new Set(novas.map((x) => x[0])).size !== novas.length) {
+        const faixas = db.prepare('SELECT valor_minimo, comissao FROM comissao_faixas ORDER BY valor_minimo ASC').all();
+        return send(res, 400, comissaoTabelaPage({ user, flash: { type: 'error', message: 'Tem preço repetido na tabela.' }, faixas, texto: body.faixas, csrfToken: session.csrfToken }));
+      }
+      db.prepare('DELETE FROM comissao_faixas').run();
+      const insF = db.prepare('INSERT INTO comissao_faixas (valor_minimo, comissao) VALUES (?, ?)');
+      novas.forEach(([a, b]) => insF.run(a, b));
+      setFlash(session.sessionId, 'success', 'Tabela de comissão salva. Vale para os relatórios de comissão que ainda não foram pagos.');
+      return redirect(res, '/comissoes/tabela');
     }
 
     if (pathname === '/minhas-comissoes' && method === 'GET') {
@@ -5289,8 +5331,9 @@ async function handler(req, res) {
         );
       }
       const pctOk = (v) => { const n = toFloatOrNull(v); return n != null && n >= 0 && n <= 100 ? Math.round(n * 100) / 100 : null; };
-      db.prepare('UPDATE users SET comissao_moto_pct=?, comissao_locacao_pct=?, comissao_seguro_pct=? WHERE id=?').run(
-        pctOk(body.comissao_moto_pct), pctOk(body.comissao_locacao_pct), pctOk(body.comissao_seguro_pct), m.id
+      const modoMoto = body.comissao_moto_modo === 'tabela' ? 'tabela' : 'pct';
+      db.prepare('UPDATE users SET comissao_moto_modo=?, comissao_moto_pct=?, comissao_locacao_pct=?, comissao_seguro_pct=? WHERE id=?').run(
+        modoMoto, pctOk(body.comissao_moto_pct), pctOk(body.comissao_locacao_pct), pctOk(body.comissao_seguro_pct), m.id
       );
       setFlash(session.sessionId, 'success', 'Usuário atualizado.');
       return redirect(res, '/usuarios');

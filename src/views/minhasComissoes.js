@@ -5,7 +5,7 @@ const { escapeHtml, formatMoney, formatDate, formatDateOnly } = require('../util
 
 // Tela do VENDEDOR: só a própria comissão e os próprios pagamentos.
 function minhasComissoesPage({ user, flash, de, ate, minha, pagamentos = [], csrfToken }) {
-  const pctTxt = (p) => (p ? String(p).replace('.', ',') + '%' : '—');
+  const pctTxt = (p) => (p === 'tabela' ? 'tabela' : p ? String(p).replace('.', ',') + '%' : '—');
   const pendentes = pagamentos.filter((p) => p.status === 'aguardando');
 
   const pendCards = pendentes

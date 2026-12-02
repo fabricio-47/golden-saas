@@ -121,6 +121,14 @@ function usuarioFormPage({ user, flash, usuario, csrfToken, lojas, niveis }) {
           <p class="muted" style="margin:0 0 10px;">Calculada em Relatórios → Comissões. Deixe em branco quem não recebe.</p>
           <div class="form-grid">
             <div class="field">
+              <label for="comissao_moto_modo">Forma de comissão nas motos</label>
+              <select id="comissao_moto_modo" name="comissao_moto_modo" onchange="document.getElementById('box_moto_pct').style.display=this.value==='tabela'?'none':''">
+                <option value="pct"${!usuario || usuario.comissao_moto_modo !== 'tabela' ? ' selected' : ''}>Porcentagem do valor da moto</option>
+                <option value="tabela"${usuario && usuario.comissao_moto_modo === 'tabela' ? ' selected' : ''}>Tabela por faixa de preço (valor fixo por moto)</option>
+              </select>
+              <small class="muted"><a class="link-btn" href="/comissoes/tabela" target="_blank">Ver/editar a tabela</a></small>
+            </div>
+            <div class="field" id="box_moto_pct"${usuario && usuario.comissao_moto_modo === 'tabela' ? ' style="display:none;"' : ''}>
               <label for="comissao_moto_pct">Venda de motos (% do valor da moto)</label>
               <input type="number" id="comissao_moto_pct" name="comissao_moto_pct" min="0" max="100" step="0.01" value="${usuario && usuario.comissao_moto_pct != null ? usuario.comissao_moto_pct : ''}" placeholder="Ex.: 2">
             </div>

@@ -83,7 +83,7 @@ function relatoriosPage({
 
   const q = `de=${encodeURIComponent(de)}&ate=${encodeURIComponent(ate)}`;
 
-  const pctTxt = (p) => (p ? String(p).replace('.', ',') + '%' : '—');
+  const pctTxt = (p) => (p === 'tabela' ? 'tabela' : p ? String(p).replace('.', ',') + '%' : '—');
   const comLista = (comissoes && comissoes.lista) || [];
   const comRows = comLista
     .map((c) => {
@@ -93,7 +93,7 @@ function relatoriosPage({
       return `
     <tr>
       <td>${escapeHtml(c.nome)}</td>
-      <td style="text-align:right;">${formatMoney(c.baseMoto)} × ${pctTxt(c.pctMoto)} = <strong>${formatMoney(c.cMoto)}</strong></td>
+      <td style="text-align:right;">${c.modoMoto === 'tabela' ? `${c.qtdMoto} moto(s) pela tabela = <strong>${formatMoney(c.cMoto)}</strong>` : `${formatMoney(c.baseMoto)} × ${pctTxt(c.pctMoto)} = <strong>${formatMoney(c.cMoto)}</strong>`}</td>
       <td style="text-align:right;">${formatMoney(c.baseLoc)} × ${pctTxt(c.pctLoc)} = <strong>${formatMoney(c.cLoc)}</strong></td>
       <td style="text-align:right;">${formatMoney(c.baseSeg)} × ${pctTxt(c.pctSeg)} = <strong>${formatMoney(c.cSeg)}</strong></td>
       <td style="text-align:right;font-weight:700;">${formatMoney(c.total)}</td>
@@ -177,7 +177,7 @@ function relatoriosPage({
 
       <div class="card" style="margin-top:4px;">
         <div class="page-header" style="margin-bottom:12px;">
-          <div><h2 style="margin:0;">Comissões no período</h2><p class="subtitle" style="margin:0;">Motos e seguro: vendas pagas (baixa no período). Locação: 1ª parcela, só depois de paga. Percentuais no cadastro de cada usuário.</p></div>
+          <div><h2 style="margin:0;">Comissões no período</h2><p class="subtitle" style="margin:0;">Motos e seguro: vendas pagas (baixa no período). Locação: 1ª parcela, só depois de paga. Percentuais e modo (% ou tabela) no cadastro de cada usuário. <a class="link-btn" href="/comissoes/tabela">Editar tabela de faixas</a></p></div>
         </div>
         ${
           comRows

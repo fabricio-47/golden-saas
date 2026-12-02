@@ -409,6 +409,20 @@ ensureColumn('users', 'pode_ver_outras_lojas', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('users', 'comissao_moto_pct', 'REAL');
 ensureColumn('users', 'comissao_locacao_pct', 'REAL');
 ensureColumn('users', 'comissao_seguro_pct', 'REAL');
+// Modo da comissão de venda de motos: 'pct' (% do valor) ou 'tabela' (valor fixo por faixa de preço).
+ensureColumn('users', 'comissao_moto_modo', "TEXT NOT NULL DEFAULT 'pct'");
+// Tabela de comissão por faixa: preço da moto >= valor_minimo => comissão fixa por moto.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS comissao_faixas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    valor_minimo REAL NOT NULL,
+    comissao REAL NOT NULL
+  );
+`);
+if (db.prepare('SELECT COUNT(*) c FROM comissao_faixas').get().c === 0) {
+  const insF = db.prepare('INSERT INTO comissao_faixas (valor_minimo, comissao) VALUES (?, ?)');
+  [[7000, 200], [7290, 240], [7590, 260], [7890, 290], [8000, 300], [8500, 400], [9000, 500]].forEach(([a, b]) => insF.run(a, b));
+}
 // Pagamento de comissão: a gerência registra que pagou; o vendedor confirma o
 // recebimento com a própria senha. `detalhe` guarda o cálculo do momento.
 db.exec(`
