@@ -936,6 +936,38 @@ function pecasComCores(pecas) {
   return (pecas || []).map((p) => ({ ...p, cores: getCores.all(p.id) }));
 }
 // Baixa (ou devolve, com sinal negativo) a quantidade de uma cor específica.
+// Trava de estoque: não deixa sair produto que não tem saldo (no total e na cor).
+// itens: [{ peca_id, qtd, cor }]. Devolve a mensagem de erro ou null.
+function faltaEstoque(itens) {
+  const porPeca = new Map();
+  const porCor = new Map();
+  for (const it of itens || []) {
+    const id = Number(it.peca_id);
+    if (!id) continue;
+    const q = Math.max(1, parseInt(it.qtd, 10) || 1);
+    porPeca.set(id, (porPeca.get(id) || 0) + q);
+    const cor = (it.cor || '').toString().trim();
+    if (cor) porCor.set(id + '|' + cor, (porCor.get(id + '|' + cor) || 0) + q);
+  }
+  for (const [id, q] of porPeca) {
+    const peca = db.prepare('SELECT id, nome, quantidade FROM pecas WHERE id = ?').get(id);
+    if (!peca) continue;
+    const saldo = Number(peca.quantidade) || 0;
+    if (q > saldo) {
+      return saldo > 0
+        ? `Estoque insuficiente de "${peca.nome}": tem ${saldo}, você tentou tirar ${q}.`
+        : `"${peca.nome}" está sem estoque (saldo ${saldo}). Dê entrada no estoque antes de vender/usar.`;
+    }
+  }
+  for (const [chave, q] of porCor) {
+    const [id, cor] = [Number(chave.split('|')[0]), chave.slice(chave.indexOf('|') + 1)];
+    const row = db.prepare('SELECT pc.quantidade, p.nome FROM peca_cores pc JOIN pecas p ON p.id = pc.peca_id WHERE pc.peca_id = ? AND pc.cor = ?').get(id, cor);
+    if (row && q > (Number(row.quantidade) || 0)) {
+      return `Estoque insuficiente de "${row.nome}" na cor ${cor}: tem ${Number(row.quantidade) || 0}, você tentou tirar ${q}.`;
+    }
+  }
+  return null;
+}
 function ajustaEstoqueCor(pecaId, cor, delta) {
   if (!cor || !delta) return;
   const row = db.prepare('SELECT id FROM peca_cores WHERE peca_id = ? AND cor = ?').get(pecaId, cor);
@@ -3578,6 +3610,22 @@ async function handler(req, res) {
           : db.prepare('SELECT id, nome, preco_venda, quantidade FROM pecas WHERE loja_id = ? ORDER BY nome ASC').all(user.loja_id));
         return send(res, 400, ordemFormPage({ user, flash: { type: 'error', message: 'Cliente e veículo são obrigatórios.' }, os: null, clientes, bicicletas, csrfToken: session.csrfToken, funcionarios, pecasDisponiveis }));
       }
+      {
+        let pecasChk = [];
+        try {
+          pecasChk = JSON.parse(body.os_pecas_json || '[]');
+        } catch (_e) {
+          pecasChk = [];
+        }
+        const faltaOs = faltaEstoque((Array.isArray(pecasChk) ? pecasChk : []).filter((it) => it && it.peca_id));
+        if (faltaOs) {
+          const funcionarios = db.prepare('SELECT * FROM funcionarios WHERE ativo = 1 ORDER BY nome ASC').all();
+          const pecasDisponiveis = pecasComCores(canSeeAllLojas(user)
+            ? db.prepare('SELECT id, nome, preco_venda, quantidade FROM pecas ORDER BY nome ASC').all()
+            : db.prepare('SELECT id, nome, preco_venda, quantidade FROM pecas WHERE loja_id = ? ORDER BY nome ASC').all(user.loja_id));
+          return send(res, 400, ordemFormPage({ user, flash: { type: 'error', message: faltaOs + ' A O.S. não foi criada.' }, os: null, clientes, bicicletas, csrfToken: session.csrfToken, funcionarios, pecasDisponiveis }));
+        }
+      }
       const checklist = parseChecklistFromBody(body);
       const numero = nextOSNumber();
       const valorPecas = toFloatOrNull(body.valor_pecas);
@@ -3741,6 +3789,11 @@ async function handler(req, res) {
         return redirect(res, `/os/${m.id}`);
       }
       const corOs = (body.cor || '').toString().trim() || null;
+      const faltaP = faltaEstoque([{ peca_id: peca.id, qtd: quantidade, cor: corOs }]);
+      if (faltaP) {
+        setFlash(session.sessionId, 'error', faltaP);
+        return redirect(res, `/os/${m.id}`);
+      }
       db.prepare(
         'INSERT INTO os_pecas (ordem_servico_id, peca_id, nome_peca, quantidade, preco_unitario, cor) VALUES (?, ?, ?, ?, ?, ?)'
       ).run(m.id, peca.id, peca.nome + (corOs ? ' (' + corOs + ')' : ''), quantidade, peca.preco_venda, corOs);
@@ -4526,6 +4579,25 @@ async function handler(req, res) {
       } else if (pagamentos.length > 1) {
         formaPagamento = 'misto';
       }
+      {
+        let itensChk = [];
+        try {
+          itensChk = JSON.parse(body.itens_json || '[]');
+        } catch (_e) {
+          itensChk = [];
+        }
+        const falta = faltaEstoque(
+          (Array.isArray(itensChk) ? itensChk : [])
+            .filter((it) => it && it.peca_id)
+            .map((it) => {
+              const pk = db.prepare('SELECT e_veiculo FROM pecas WHERE id = ?').get(it.peca_id);
+              return { peca_id: it.peca_id, qtd: pk && pk.e_veiculo ? 1 : it.qtd, cor: it.cor };
+            })
+        );
+        if (falta) {
+          return send(res, 400, vendaFormPage({ user, flash: { type: 'error', message: falta + ' A venda não foi criada.' }, clientes, csrfToken: session.csrfToken, lojas, lojaFixaNome, pecasDisponiveis: pecasNovaVenda, senhaCaixaConfig: senhaCaixaExigida() }));
+        }
+      }
       const numero = nextVendaNumber();
       const info = db
         .prepare(
@@ -4728,6 +4800,11 @@ async function handler(req, res) {
       const cor = (body.cor || '').trim() || null;
       if (temCores && !cor) {
         setFlash(session.sessionId, 'error', `O produto "${peca.nome}" tem cores — escolha qual cor está saindo.`);
+        return redirect(res, `/vendas/${m.id}`);
+      }
+      const faltaV = faltaEstoque([{ peca_id: peca.id, qtd: quantidade, cor }]);
+      if (faltaV) {
+        setFlash(session.sessionId, 'error', faltaV);
         return redirect(res, `/vendas/${m.id}`);
       }
       const nomeItem = peca.nome + (cor ? ' (' + cor + ')' : '');
