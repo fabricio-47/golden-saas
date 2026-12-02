@@ -974,6 +974,10 @@ function nfeVendaSection(venda, config, csrfToken, podeAlterar = true) {
     const botoes = [];
     if (venda.nfe_danfe_url) botoes.push(`<a class="btn btn-secondary" href="/vendas/${venda.id}/nfe/danfe" target="_blank" rel="noopener">🖨 DANFE (PDF)</a>`);
     if (venda.nfe_xml_url) botoes.push(`<a class="btn btn-secondary" href="/vendas/${venda.id}/nfe/xml" target="_blank" rel="noopener">⬇ XML</a>`);
+    if (venda.nfe_email_enviado_em) {
+      linhas.push(`<span class="muted">📧 Enviada por e-mail para ${escapeHtml(venda.nfe_email_para || '')} em ${escapeHtml(formatDate(venda.nfe_email_enviado_em))}</span>`);
+    }
+    botoes.push(`<form method="POST" action="/vendas/${venda.id}/nfe/email" style="display:inline;margin:0;" onsubmit="return confirm('Enviar a NF-e para o e-mail do cliente?');"><input type="hidden" name="csrf" value="${csrfToken}"><button class="btn btn-secondary" type="submit">📧 ${venda.nfe_email_enviado_em ? 'Reenviar por e-mail' : 'Enviar por e-mail'}</button></form>`);
     corpo = `
       <div style="margin-bottom:12px;">${linhas.join('<br>')}</div>
       <div class="actions-row" style="margin-top:0;">${botoes.join('')}</div>

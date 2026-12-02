@@ -647,6 +647,41 @@ function applyNfeResponse(vendaId, ambiente, data) {
   ).run(status, chave, numero, serie, danfe, xml, msg, ambiente, vendaId);
 }
 
+// Manda a NF-e autorizada para o e-mail do cliente via Focus.
+// auto=true: só em PRODUÇÃO e só uma vez (nota de teste nunca vai pro cliente).
+// Retorna { ok, msg } — nunca lança.
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+async function enviarNfeEmail(vendaId, { auto = false } = {}) {
+  try {
+    const venda = db.prepare('SELECT * FROM vendas WHERE id = ?').get(vendaId);
+    if (!venda || venda.nfe_status !== 'autorizado' || !venda.nfe_ref) {
+      return { ok: false, msg: 'A NF-e precisa estar autorizada para ser enviada.' };
+    }
+    const ambiente = venda.nfe_ambiente || 'homologacao';
+    if (auto && (ambiente !== 'producao' || venda.nfe_email_enviado_em)) return { ok: false, msg: null };
+    const cliente = venda.cliente_id ? db.prepare('SELECT * FROM clientes WHERE id = ?').get(venda.cliente_id) : null;
+    const emails = String((cliente && cliente.email) || '')
+      .split(/[;,\s]+/)
+      .map((e) => e.trim())
+      .filter((e) => EMAIL_RE.test(e));
+    if (!emails.length) {
+      return { ok: false, msg: 'O cliente não tem e-mail válido cadastrado — a NF-e não foi enviada. Cadastre o e-mail e use "Enviar por e-mail".' };
+    }
+    const config = getConfigFiscal();
+    const token = ambiente === 'producao' ? config.focus_token_producao : config.focus_token_homologacao;
+    const r = await focus.enviarEmailNfe({ ambiente, token }, venda.nfe_ref, emails);
+    if (r.status >= 200 && r.status < 300) {
+      db.prepare("UPDATE vendas SET nfe_email_enviado_em = datetime('now'), nfe_email_para = ? WHERE id = ?").run(emails.join(', '), vendaId);
+      return { ok: true, msg: `NF-e enviada por e-mail para ${emails.join(', ')}.` };
+    }
+    const detalhe = (r.data && (r.data.mensagem || r.data.codigo)) || `HTTP ${r.status}`;
+    return { ok: false, msg: 'A Focus não conseguiu enviar o e-mail: ' + detalhe };
+  } catch (err) {
+    console.error('[nfe] Falha ao enviar NF-e por e-mail:', err);
+    return { ok: false, msg: 'Falha ao enviar a NF-e por e-mail: ' + (err && err.message ? err.message : 'erro desconhecido.') };
+  }
+}
+
 // Baixa o DANFE (PDF) ou o XML da Focus usando o token, e serve ao navegador.
 async function servirArquivoNfe(res, vendaId, tipo, user) {
   const venda = db.prepare('SELECT * FROM vendas WHERE id = ?').get(vendaId);
@@ -5564,8 +5599,9 @@ async function handler(req, res) {
         db.prepare("UPDATE vendas SET nfe_ref = ?, nfe_ambiente = ?, nfe_emitida_em = datetime('now') WHERE id = ?").run(ref, creds.ambiente, m.id);
         if (resp.status === 201 || resp.status === 202) {
           applyNfeResponse(m.id, creds.ambiente, resp.data || { status: resp.status === 201 ? 'autorizado' : 'processando_autorizacao' });
+          const envio = resp.status === 201 ? await enviarNfeEmail(m.id, { auto: true }) : null;
           setFlash(session.sessionId, 'success', resp.status === 201
-            ? 'NF-e autorizada!'
+            ? 'NF-e autorizada!' + (envio && envio.msg ? ' ' + envio.msg : '')
             : 'NF-e enviada e em processamento na SEFAZ. Use "Consultar status" em alguns segundos.');
         } else {
           applyNfeResponse(m.id, creds.ambiente, resp.data || {});
@@ -5596,7 +5632,8 @@ async function handler(req, res) {
         const resp = await focus.consultarNfe(creds, venda.nfe_ref, true);
         if (resp.data) {
           applyNfeResponse(m.id, creds.ambiente, resp.data);
-          setFlash(session.sessionId, 'success', `Status atualizado: ${resp.data.status || 'desconhecido'}.`);
+          const envio = resp.data.status === 'autorizado' ? await enviarNfeEmail(m.id, { auto: true }) : null;
+          setFlash(session.sessionId, 'success', `Status atualizado: ${resp.data.status || 'desconhecido'}.` + (envio && envio.msg ? ' ' + envio.msg : ''));
         } else {
           setFlash(session.sessionId, 'error', `Não foi possível consultar (HTTP ${resp.status}).`);
         }
@@ -5604,6 +5641,15 @@ async function handler(req, res) {
         console.error('[nfe] Falha ao consultar NF-e:', err);
         setFlash(session.sessionId, 'error', 'Falha ao consultar: ' + (err && err.message ? err.message : 'erro desconhecido.'));
       }
+      return redirect(res, `/vendas/${m.id}`);
+    }
+
+    if ((m = matchRoute('/vendas/:id/nfe/email', pathname)) && method === 'POST') {
+      const venda = db.prepare('SELECT * FROM vendas WHERE id = ?').get(m.id);
+      if (!venda) return notFound(res);
+      if (!canSeeLoja(user, venda.loja_id)) return forbidden(res);
+      const envio = await enviarNfeEmail(m.id);
+      setFlash(session.sessionId, envio.ok ? 'success' : 'error', envio.msg || 'Não foi possível enviar.');
       return redirect(res, `/vendas/${m.id}`);
     }
 

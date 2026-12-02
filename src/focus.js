@@ -134,4 +134,16 @@ function cancelarNfe({ ambiente, token }, ref, justificativa) {
   });
 }
 
-module.exports = { emitirNfe, consultarNfe, cancelarNfe, baixarArquivo, baseUrl, BASES };
+// Pede à Focus para mandar a NF-e (DANFE + XML) por e-mail. Máximo 10
+// endereços; o envio é feito em segundo plano pela Focus.
+function enviarEmailNfe({ ambiente, token }, ref, emails) {
+  return request({
+    ambiente,
+    token,
+    method: 'POST',
+    path: `/v2/nfe/${encodeURIComponent(ref)}/email`,
+    body: { emails: emails.slice(0, 10) },
+  });
+}
+
+module.exports = { emitirNfe, consultarNfe, cancelarNfe, enviarEmailNfe, baixarArquivo, baseUrl, BASES };

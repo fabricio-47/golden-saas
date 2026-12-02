@@ -773,6 +773,9 @@ ensureColumn('vendas', 'nfe_xml_url', 'TEXT');
 ensureColumn('vendas', 'nfe_mensagem', 'TEXT');
 ensureColumn('vendas', 'nfe_ambiente', 'TEXT');
 ensureColumn('vendas', 'nfe_emitida_em', 'TEXT');
+// Envio da NF-e por e-mail ao cliente (automático ao autorizar em produção).
+ensureColumn('vendas', 'nfe_email_enviado_em', 'TEXT');
+ensureColumn('vendas', 'nfe_email_para', 'TEXT');
 
 // Garantia por número de série: registra a venda de uma unidade (chassi e séries
 // de motor/controladora/bateria) com a data da venda, para depois consultar se
