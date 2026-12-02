@@ -408,6 +408,7 @@ function layout({ title, activeNav, user, flash, children }) {
   ]
     .filter((entry) => (entry.type === 'link' ? podeVer(entry.modulo) : entry.items.length > 0));
 
+  if (user) navEntries.push({ type: 'link', key: 'minhas-comissoes', href: '/minhas-comissoes', label: 'Minhas comissões' });
   if (canManage) {
     navEntries.push({ type: 'link', key: 'relatorios', href: '/relatorios', label: 'Relatórios' });
     navEntries.push({
@@ -557,6 +558,32 @@ function layout({ title, activeNav, user, flash, children }) {
     })();
   </script>
   ${user ? IA_WIDGET : ''}
+  ${user ? `<div id="com-aviso" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;align-items:center;justify-content:center;padding:16px;">
+    <div style="background:#fff;color:#111;max-width:420px;width:100%;border-radius:14px;padding:22px;box-shadow:0 10px 40px rgba(0,0,0,.35);text-align:center;">
+      <div style="font-size:40px;line-height:1;">💰</div>
+      <h2 style="margin:10px 0 6px;">Você recebeu um pagamento de comissão</h2>
+      <p id="com-aviso-txt" style="margin:0 0 16px;font-size:18px;"></p>
+      <a class="btn" href="/minhas-comissoes" style="display:inline-block;">Confirmar com minha senha</a>
+      <div><button type="button" class="link-btn" style="margin-top:10px;background:none;border:0;cursor:pointer;" onclick="document.getElementById('com-aviso').style.display='none';window.__comAdiado=Date.now();">Agora não</button></div>
+    </div>
+  </div>
+  <script>
+    // Aviso de comissão paga: confere a cada 30s e abre na tela do vendedor.
+    (function(){
+      if (location.pathname === '/minhas-comissoes') return;
+      function brl(v){ return Number(v||0).toLocaleString('pt-BR',{style:'currency',currency:'BRL'}); }
+      function checa(){
+        if (window.__comAdiado && Date.now() - window.__comAdiado < 5*60*1000) return;
+        fetch('/comissoes/pendentes.json',{credentials:'same-origin',cache:'no-store'}).then(function(r){return r.ok?r.json():null;}).then(function(d){
+          if(!d||!d.pendentes||!d.pendentes.length) return;
+          var tot=d.pendentes.reduce(function(s,p){return s+Number(p.valor||0);},0);
+          document.getElementById('com-aviso-txt').textContent = brl(tot) + (d.pendentes.length>1?' ('+d.pendentes.length+' pagamentos)':'') + ' — confirme que recebeu.';
+          document.getElementById('com-aviso').style.display='flex';
+        }).catch(function(){});
+      }
+      checa(); setInterval(checa, 30000);
+    })();
+  </script>` : ''}
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {

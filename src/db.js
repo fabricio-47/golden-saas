@@ -409,6 +409,24 @@ ensureColumn('users', 'pode_ver_outras_lojas', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('users', 'comissao_moto_pct', 'REAL');
 ensureColumn('users', 'comissao_locacao_pct', 'REAL');
 ensureColumn('users', 'comissao_seguro_pct', 'REAL');
+// Pagamento de comissão: a gerência registra que pagou; o vendedor confirma o
+// recebimento com a própria senha. `detalhe` guarda o cálculo do momento.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS comissao_pagamentos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    vendedor_id INTEGER NOT NULL REFERENCES users(id),
+    periodo_de TEXT NOT NULL,
+    periodo_ate TEXT NOT NULL,
+    valor REAL NOT NULL,
+    detalhe TEXT,
+    observacoes TEXT,
+    pago_por INTEGER REFERENCES users(id),
+    pago_em TEXT NOT NULL DEFAULT (datetime('now')),
+    status TEXT NOT NULL DEFAULT 'aguardando',
+    confirmado_em TEXT,
+    cancelado_em TEXT
+  );
+`);
 ensureColumn('pecas', 'loja_id', 'INTEGER');
 ensureColumn('pecas', 'fornecedor_id', 'INTEGER');
 ensureColumn('contas_receber', 'venda_id', 'INTEGER');

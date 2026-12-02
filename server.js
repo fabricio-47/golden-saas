@@ -94,6 +94,7 @@ const { convitePage } = require('./src/views/convite');
 const { financeiroResumoPage } = require('./src/views/financeiro');
 const { orcamentosListPage, orcamentoFormPage, orcamentoShowPage } = require('./src/views/orcamentos');
 const { relatoriosPage } = require('./src/views/relatorios');
+const { minhasComissoesPage } = require('./src/views/minhasComissoes');
 const { contasPagarListPage, contaPagarFormPage } = require('./src/views/contasPagar');
 const { contasReceberListPage, contaReceberFormPage } = require('./src/views/contasReceber');
 const { vendasListPage, vendaFormPage, vendaShowPage } = require('./src/views/vendas');
@@ -1162,7 +1163,7 @@ function relatorioPeriodo(url) {
 //  - seguro: itens com "SEGURO" no nome (ex.: Adesão Seguro Transite) nessas vendas;
 //  - locação: parcela nº 1 das locações que o vendedor fechou (saída no período),
 //    só se essa parcela já estiver paga.
-function calcularComissoes(user, de, ate) {
+function calcularComissoes(user, de, ate, { todasLojas = false } = {}) {
   const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
   const pct = (v) => (v != null && v !== '' ? Number(v) || 0 : 0);
   const vendedores = new Map();
@@ -1187,7 +1188,7 @@ function calcularComissoes(user, de, ate) {
      WHERE v.status = 'concluida' AND v.finalizada_at IS NOT NULL
        AND date(v.finalizada_at, '-3 hours') BETWEEN ? AND ?
      ORDER BY v.finalizada_at ASC, vi.id ASC`
-  ).all(de, ate).filter((i) => canSeeLoja(user, i.loja_id));
+  ).all(de, ate).filter((i) => todasLojas || canSeeLoja(user, i.loja_id));
   for (const it of itens) {
     const cat = String(it.peca_categoria || '').toLowerCase();
     const nome = String(it.nome_peca || '').toUpperCase();
@@ -1229,6 +1230,22 @@ function calcularComissoes(user, de, ate) {
   ).get(de, ate).c;
   return { lista, locSemVendedor: semVendedor };
 }
+
+// Comissão de UM vendedor no período (todas as lojas) — usada para pagar e
+// para a tela "Minhas comissões" (o vendedor só enxerga a própria).
+function comissaoDoVendedor(vendedorId, de, ate) {
+  const r = calcularComissoes(null, de, ate, { todasLojas: true });
+  return r.lista.find((c) => c.id === vendedorId) || null;
+}
+function pagamentosComissao(where, params) {
+  return db.prepare(
+    `SELECT cp.*, u.name AS vendedor_nome, p.name AS pago_por_nome
+     FROM comissao_pagamentos cp JOIN users u ON u.id = cp.vendedor_id LEFT JOIN users p ON p.id = cp.pago_por
+     WHERE ${where} ORDER BY cp.pago_em DESC, cp.id DESC`
+  ).all(...params);
+}
+// Limite de tentativas de senha na confirmação (por usuário, em memória).
+const tentativasConfirmacao = new Map();
 
 function queryRelatorios(user, de, ate) {
   const osRows = db
@@ -1473,7 +1490,7 @@ async function handler(req, res) {
 
     // Modo "só CRM": qualquer tela fora do CRM/clientes/administração volta para o CRM.
     if (user && somenteCrm()) {
-      const PERMITIDO = ['/crm', '/clientes', '/usuarios', '/niveis', '/auditoria', '/backup', '/logout', '/licenca', '/convite', '/minha-senha', '/uploads', '/manifest.webmanifest', '/sw.js', '/icon-'];
+      const PERMITIDO = ['/crm', '/clientes', '/usuarios', '/niveis', '/auditoria', '/backup', '/logout', '/licenca', '/convite', '/minha-senha', '/minhas-comissoes', '/comissoes', '/uploads', '/manifest.webmanifest', '/sw.js', '/icon-'];
       if (pathname === '/' || !PERMITIDO.some((p) => pathname.startsWith(p))) {
         return method === 'GET' ? redirect(res, '/crm') : forbidden(res);
       }
@@ -2916,6 +2933,71 @@ async function handler(req, res) {
     }
 
     // ---------------- RELATÓRIOS ----------------
+    // ---------------- COMISSÕES: pagar / confirmar ----------------
+    if (pathname === '/comissoes/pagar' && method === 'POST') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      const vendId = toIntOrNull(body.vendedor_id);
+      const de = /^\d{4}-\d{2}-\d{2}$/.test(body.de || '') ? body.de : null;
+      const ate = /^\d{4}-\d{2}-\d{2}$/.test(body.ate || '') ? body.ate : null;
+      const volta = `/relatorios?de=${encodeURIComponent(body.de || '')}&ate=${encodeURIComponent(body.ate || '')}`;
+      if (!vendId || !de || !ate || de > ate) { setFlash(session.sessionId, 'error', 'Período ou vendedor inválido.'); return redirect(res, volta); }
+      const dup = db.prepare("SELECT id FROM comissao_pagamentos WHERE vendedor_id = ? AND status <> 'cancelado' AND periodo_de <= ? AND periodo_ate >= ?").get(vendId, ate, de);
+      if (dup) { setFlash(session.sessionId, 'error', 'Já existe pagamento de comissão desse vendedor que cobre parte desse período. Cancele o anterior se precisar refazer.'); return redirect(res, volta); }
+      const c = comissaoDoVendedor(vendId, de, ate);
+      if (!c || c.total <= 0) { setFlash(session.sessionId, 'error', 'Esse vendedor não tem comissão a receber no período.'); return redirect(res, volta); }
+      const detalhe = JSON.stringify({ baseMoto: c.baseMoto, pctMoto: c.pctMoto, cMoto: c.cMoto, baseLoc: c.baseLoc, pctLoc: c.pctLoc, cLoc: c.cLoc, baseSeg: c.baseSeg, pctSeg: c.pctSeg, cSeg: c.cSeg, itens: c.itens });
+      db.prepare('INSERT INTO comissao_pagamentos (vendedor_id, periodo_de, periodo_ate, valor, detalhe, observacoes, pago_por) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(vendId, de, ate, c.total, detalhe, (body.observacoes || '').trim() || null, user.id);
+      setFlash(session.sessionId, 'success', `Pagamento de ${formatMoney(c.total)} registrado para ${c.nome}. Aguardando ele confirmar o recebimento com a senha.`);
+      return redirect(res, volta);
+    }
+
+    if ((m = matchRoute('/comissoes/:id/cancelar', pathname)) && method === 'POST') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      const pg = db.prepare('SELECT * FROM comissao_pagamentos WHERE id = ?').get(m.id);
+      if (!pg) return notFound(res);
+      const volta = `/relatorios?de=${encodeURIComponent(pg.periodo_de)}&ate=${encodeURIComponent(pg.periodo_ate)}`;
+      if (pg.status !== 'aguardando') { setFlash(session.sessionId, 'error', 'Só dá para cancelar pagamento que ainda não foi confirmado pelo vendedor.'); return redirect(res, volta); }
+      db.prepare("UPDATE comissao_pagamentos SET status = 'cancelado', cancelado_em = datetime('now') WHERE id = ?").run(m.id);
+      setFlash(session.sessionId, 'success', 'Pagamento de comissão cancelado.');
+      return redirect(res, volta);
+    }
+
+    if (pathname === '/comissoes/pendentes.json' && method === 'GET') {
+      const pend = db.prepare("SELECT id, valor, periodo_de, periodo_ate FROM comissao_pagamentos WHERE vendedor_id = ? AND status = 'aguardando' ORDER BY id").all(user.id);
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      return res.end(JSON.stringify({ pendentes: pend }));
+    }
+
+    if (pathname === '/minhas-comissoes' && method === 'GET') {
+      const { de, ate } = relatorioPeriodo(url);
+      const minha = comissaoDoVendedor(user.id, de, ate);
+      const pagamentos = pagamentosComissao('cp.vendedor_id = ? AND cp.status <> ?', [user.id, 'cancelado']);
+      return send(res, 200, minhasComissoesPage({ user, flash: takeFlash(session.sessionId), de, ate, minha, pagamentos, csrfToken: session.csrfToken }));
+    }
+
+    if ((m = matchRoute('/comissoes/:id/confirmar', pathname)) && method === 'POST') {
+      const pg = db.prepare('SELECT * FROM comissao_pagamentos WHERE id = ?').get(m.id);
+      if (!pg || pg.vendedor_id !== user.id) return notFound(res);
+      if (pg.status !== 'aguardando') { setFlash(session.sessionId, 'error', 'Esse pagamento não está aguardando confirmação.'); return redirect(res, '/minhas-comissoes'); }
+      const agora = Date.now();
+      const t = (tentativasConfirmacao.get(user.id) || []).filter((x) => agora - x < 15 * 60 * 1000);
+      if (t.length >= 5) { setFlash(session.sessionId, 'error', 'Muitas tentativas de senha. Aguarde 15 minutos.'); return redirect(res, '/minhas-comissoes'); }
+      const u = db.prepare('SELECT password_hash, password_salt FROM users WHERE id = ?').get(user.id);
+      const hash = hashPassword(String(body.senha || ''), u.password_salt);
+      const a = Buffer.from(hash, 'hex');
+      const b = Buffer.from(u.password_hash || '', 'hex');
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        t.push(agora); tentativasConfirmacao.set(user.id, t);
+        setFlash(session.sessionId, 'error', 'Senha incorreta. O recebimento não foi confirmado.');
+        return redirect(res, '/minhas-comissoes');
+      }
+      tentativasConfirmacao.delete(user.id);
+      db.prepare("UPDATE comissao_pagamentos SET status = 'confirmado', confirmado_em = datetime('now') WHERE id = ? AND status = 'aguardando'").run(m.id);
+      setFlash(session.sessionId, 'success', `Recebimento de ${formatMoney(pg.valor)} confirmado.`);
+      return redirect(res, '/minhas-comissoes');
+    }
+
     if (pathname === '/relatorios' && method === 'GET') {
       if (!hasManagementAccess(user)) return forbidden(res);
       const { de, ate } = relatorioPeriodo(url);
@@ -2939,12 +3021,15 @@ async function handler(req, res) {
       ).all(de, ate);
       const locacoesRelTotal = locacoesRel.reduce((s, l) => s + (Number(l.valor_combinado) || 0), 0);
       const comissoes = calcularComissoes(user, de, ate);
+      const pagamentosCom = pagamentosComissao("cp.status <> 'cancelado' AND cp.periodo_de <= ? AND cp.periodo_ate >= ?", [ate, de]);
       return send(res, 200, relatoriosPage({
         user,
         flash: takeFlash(session.sessionId),
         de,
         ate,
         comissoes,
+        pagamentosCom,
+        csrfToken: session.csrfToken,
         osList: osRows,
         osTotal,
         vendasList: vendas,
