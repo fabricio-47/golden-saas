@@ -882,14 +882,14 @@ function vendaShowPage({ user, flash, venda, itens, pecasDisponiveis, servicosDi
           const ambNfe = cfgNfe.ambiente === 'producao' ? 'producao' : 'homologacao';
           const temTokenNfe = ambNfe === 'producao' ? !!cfgNfe.focus_token_producao : !!cfgNfe.focus_token_homologacao;
           const stNfe = venda.nfe_status;
-          const podeEmitirNfe = temTokenNfe && (!stNfe || stNfe === 'erro' || stNfe === 'erro_autorizacao' || stNfe === 'denegado');
+          const podeEmitirNfe = temTokenNfe && (!stNfe || stNfe === 'erro' || stNfe === 'erro_autorizacao' || stNfe === 'denegado' || stNfe === 'cancelado');
           const nfeCta = podeEmitirNfe
             ? `<div class="card" style="border-left:4px solid #1f6d3a;background:#f2fbf5;">
                  <h2 style="margin-top:0;">Falta só a nota</h2>
                  <p class="muted" style="margin-top:-4px;">A venda já foi recebida. Emita a NF-e agora, se precisar — só as mercadorias entram na nota.</p>
                  <form method="POST" action="/vendas/${venda.id}/nfe/emitir" onsubmit="return confirm('Emitir NF-e desta venda no ambiente ${ambNfe}?');" style="margin:0;">
                    <input type="hidden" name="csrf" value="${csrfToken}">
-                   <button class="btn" type="submit">📄 ${stNfe ? 'Tentar emitir a NF-e de novo' : 'Emitir NF-e agora'}</button>
+                   <button class="btn" type="submit">📄 ${stNfe === 'cancelado' ? 'Emitir nova NF-e' : stNfe ? 'Tentar emitir a NF-e de novo' : 'Emitir NF-e agora'}</button>
                  </form>
                </div>`
             : '';
@@ -948,8 +948,9 @@ function nfeVendaSection(venda, config, csrfToken, podeAlterar = true) {
 
   if (!temToken) {
     corpo = `<p class="muted">A emissão de NF-e ainda não está configurada. Vá em <a class="link-btn" href="/configuracoes/fiscal">Configurações → Fiscal</a> e informe o token da Focus NFe para o ambiente <strong>${ambiente}</strong>.</p>`;
-  } else if (!status || status === 'erro' || status === 'erro_autorizacao' || status === 'denegado') {
-    const erroMsg = status && venda.nfe_mensagem
+  } else if (!status || status === 'erro' || status === 'erro_autorizacao' || status === 'denegado' || status === 'cancelado') {
+    // Nota cancelada: a venda pode receber uma NF-e nova (o servidor já permite).
+    const erroMsg = status && status !== 'cancelado' && venda.nfe_mensagem
       ? `<div class="flash flash-error" style="margin-bottom:12px;">Última tentativa: ${escapeHtml(venda.nfe_mensagem)}</div>`
       : '';
     corpo = `
@@ -957,7 +958,7 @@ function nfeVendaSection(venda, config, csrfToken, podeAlterar = true) {
       <p class="muted">Emitir a NF-e desta venda no ambiente de ${ambienteBadge}. Só entram os itens de mercadoria (peças e veículos); serviços não entram na NF-e.</p>
       <form method="POST" action="/vendas/${venda.id}/nfe/emitir" onsubmit="return confirm('Emitir NF-e desta venda no ambiente ${ambiente}?');">
         <input type="hidden" name="csrf" value="${csrfToken}">
-        <button class="btn" type="submit">📄 ${status ? 'Tentar emitir de novo' : 'Emitir NF-e'}</button>
+        <button class="btn" type="submit">📄 ${status === 'cancelado' ? 'Emitir nova NF-e' : status ? 'Tentar emitir de novo' : 'Emitir NF-e'}</button>
       </form>`;
   } else if (status === 'processando' || status === 'processando_autorizacao') {
     corpo = `
