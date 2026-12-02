@@ -1270,6 +1270,9 @@ ensureColumn('ordens_servico', 'comprovante_caminho', 'TEXT');
 ensureColumn('ordens_servico', 'comprovante_nome', 'TEXT');
 ensureColumn('caixa_movimentos', 'os_id', 'INTEGER');
 ensureColumn('caixa_movimentos', 'parcela_id', 'INTEGER');
+ensureColumn('caixa_movimentos', 'forma', 'TEXT');
+ensureColumn('caixa_sessoes', 'esp_outros', 'REAL');
+ensureColumn('caixa_sessoes', 'cont_outros', 'REAL');
 
 // Sessões de login gravadas no banco: deploy/reinício do servidor não desloga
 // mais ninguém. Guarda só o hash do id (o cookie não fica legível no banco).

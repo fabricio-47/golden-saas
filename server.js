@@ -264,7 +264,9 @@ function registrarEntradaCaixa(valor, vendaId, descricao, usuarioId) {
 }
 
 // ---------------- Abertura / fechamento de caixa (sessões) ----------------
-const FORMAS_CAIXA = ['dinheiro', 'pix', 'debito', 'credito'];
+const FORMAS_CAIXA = ['dinheiro', 'pix', 'debito', 'credito', 'outros'];
+// Só estas valem como forma de pagamento em venda/O.S.; 'outros' (boleto etc.) vem da locação.
+const FORMAS_VENDA = ['dinheiro', 'pix', 'debito', 'credito'];
 function caixaSessaoAtivo() {
   return Number(getConfigGeral().caixa_sessao_ativo) === 1;
 }
@@ -313,7 +315,7 @@ function maiorDiferencaSessao(s) {
 // O.S. e parcelas de locação em dinheiro). Pix/cartão vêm dos pagamentos das
 // vendas e O.S. que receberam baixa nesta sessão.
 function esperadoSessaoCaixa(sessao) {
-  const tot = { dinheiro: 0, pix: 0, debito: 0, credito: 0 };
+  const tot = { dinheiro: 0, pix: 0, debito: 0, credito: 0, outros: 0 };
   const somar = (rows) => {
     for (const r of rows) if (Object.prototype.hasOwnProperty.call(tot, r.forma) && r.forma !== 'dinheiro') tot[r.forma] += r.total;
   };
@@ -331,6 +333,8 @@ function esperadoSessaoCaixa(sessao) {
        WHERE o.caixa_sessao_id = ? AND o.pago_em IS NOT NULL GROUP BY p.forma`
     ).all(sessao.id)
   );
+  // Recebimentos que não são dinheiro e não vêm de venda/O.S. (parcelas de locação em pix, cartão, boleto...).
+  somar(db.prepare("SELECT forma, COALESCE(SUM(valor), 0) AS total FROM caixa_movimentos WHERE sessao_id = ? AND tipo = 'recebimento' GROUP BY forma").all(sessao.id));
   const mov = db
     .prepare(
       `SELECT COALESCE(SUM(CASE WHEN tipo = 'entrada' THEN valor ELSE 0 END), 0) AS entradas,
@@ -340,7 +344,7 @@ function esperadoSessaoCaixa(sessao) {
     )
     .get(sessao.id);
   tot.dinheiro = Math.round(((Number(sessao.fundo_troco) || 0) + mov.entradas + mov.suprimentos - mov.sangrias) * 100) / 100;
-  for (const f of ['pix', 'debito', 'credito']) tot[f] = Math.round(tot[f] * 100) / 100;
+  for (const f of ['pix', 'debito', 'credito', 'outros']) tot[f] = Math.round(tot[f] * 100) / 100;
   return { ...tot, entradasDinheiro: mov.entradas, suprimentos: mov.suprimentos, sangrias: mov.sangrias };
 }
 // Confere a lista de pagamentos contra o total. Troco só sai do dinheiro.
@@ -358,31 +362,47 @@ function conferePagamentos(total, pagamentos) {
   }
   return { trocoC, dinheiroC };
 }
-// Dinheiro recebido fora de venda/O.S. (ex.: parcela de locação no balcão).
-// Com o caixa ligado, exige caixa aberto do operador e entra nele.
-function caixaEntradaAvulsa({ user, valor, descricao, parcelaId }) {
+// Converte a forma escrita na locação ("PIX", "Cartão de crédito", "Boleto"...) para a do caixa.
+function formaCaixaDeTexto(txt) {
+  const t = String(txt || '').trim().toLowerCase();
+  if (!t) return null;
+  if (t.startsWith('dinheiro') || t === 'especie' || t === 'espécie') return 'dinheiro';
+  if (t.startsWith('pix')) return 'pix';
+  if (t.includes('débito') || t.includes('debito')) return 'debito';
+  if (t.startsWith('cart') || t.includes('crédito') || t.includes('credito')) return 'credito';
+  return 'outros';
+}
+// Recebimento fora de venda/O.S. (parcela de locação). Com o caixa ligado, toda
+// forma de pagamento entra no caixa aberto do operador: dinheiro vira entrada
+// (vai pro "Caixa em espécie"); pix/cartão/boleto ficam registrados pra conferir
+// no fechamento.
+function caixaEntradaAvulsa({ user, valor, descricao, parcelaId, formaTexto }) {
   if (!caixaSessaoAtivo()) return { ok: true, sessao: null, registrado: false };
+  const forma = formaCaixaDeTexto(formaTexto);
+  if (!forma) return { ok: false, erro: 'Escolha a forma de pagamento.' };
   if (!userCanAccessModulo(user, 'caixa')) {
-    return { ok: false, erro: 'Recebimento em dinheiro entra no caixa, e seu usuário não tem permissão de caixa.' };
+    return { ok: false, erro: 'Todo recebimento entra no caixa, e seu usuário não tem permissão de caixa.' };
   }
   const sessao = sessoesAbertasDoUsuario(user.id)[0];
-  if (!sessao) return { ok: false, erro: 'Recebimento em dinheiro: abra o seu caixa antes (Financeiro > Abrir/fechar caixa).' };
-  db.prepare("INSERT INTO caixa_movimentos (tipo, valor, descricao, usuario_id, sessao_id, loja_id, parcela_id) VALUES ('entrada', ?, ?, ?, ?, ?, ?)")
-    .run(valor, descricao, user.id, sessao.id, sessao.loja_id, parcelaId || null);
+  if (!sessao) return { ok: false, erro: 'Abra o seu caixa antes de receber (Financeiro > Abrir/fechar caixa).' };
+  db.prepare('INSERT INTO caixa_movimentos (tipo, valor, descricao, usuario_id, sessao_id, loja_id, parcela_id, forma) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(forma === 'dinheiro' ? 'entrada' : 'recebimento', valor, descricao, user.id, sessao.id, sessao.loja_id, parcelaId || null, forma);
   return { ok: true, sessao, registrado: true };
 }
-// Desfaz o dinheiro de uma parcela, só se o caixa dela ainda estiver aberto.
+// Desfaz o recebimento de uma parcela no caixa, só se aquele caixa ainda estiver aberto.
 function caixaEstornoParcela(parcelaId) {
-  const mv = db.prepare("SELECT m.*, s.status AS sessao_status FROM caixa_movimentos m LEFT JOIN caixa_sessoes s ON s.id = m.sessao_id WHERE m.parcela_id = ? AND m.tipo = 'entrada'").get(parcelaId);
+  const mv = db
+    .prepare("SELECT m.*, s.status AS sessao_status FROM caixa_movimentos m LEFT JOIN caixa_sessoes s ON s.id = m.sessao_id WHERE m.parcela_id = ? AND m.tipo IN ('entrada', 'recebimento') ORDER BY m.id DESC LIMIT 1")
+    .get(parcelaId);
   if (!mv) return { ok: true };
   if (mv.sessao_id && mv.sessao_status !== 'aberto') {
-    return { ok: false, erro: `Este dinheiro entrou no caixa #${mv.sessao_id}, que já foi fechado. Não dá pra estornar — lance o ajuste com a Direção.` };
+    return { ok: false, erro: `Este recebimento entrou no caixa #${mv.sessao_id}, que já foi fechado. Não dá pra estornar — lance o ajuste com a Direção.` };
   }
   db.prepare('DELETE FROM caixa_movimentos WHERE id = ?').run(mv.id);
   return { ok: true };
 }
 function parcelaNoCaixa(parcelaId) {
-  return !!db.prepare("SELECT 1 FROM caixa_movimentos WHERE parcela_id = ? AND tipo = 'entrada'").get(parcelaId);
+  return !!db.prepare("SELECT 1 FROM caixa_movimentos WHERE parcela_id = ? AND tipo IN ('entrada', 'recebimento')").get(parcelaId);
 }
 // Lê a lista de pagamentos informada no formulário (mesmo formato da tela de venda).
 function parsePagamentosForm(raw) {
@@ -393,7 +413,7 @@ function parsePagamentosForm(raw) {
     lista = [];
   }
   return (Array.isArray(lista) ? lista : [])
-    .filter((p) => p && FORMAS_CAIXA.includes(p.forma) && Number(p.valor) > 0)
+    .filter((p) => p && FORMAS_VENDA.includes(p.forma) && Number(p.valor) > 0)
     .map((p) => ({
       forma: p.forma,
       valor: Math.round(Number(p.valor) * 100) / 100,
@@ -5183,10 +5203,10 @@ async function handler(req, res) {
       const esp = esperadoSessaoCaixa(sx);
       db.prepare(
         `UPDATE caixa_sessoes SET status = 'fechado', fechado_em = datetime('now'),
-           esp_dinheiro = ?, esp_pix = ?, esp_debito = ?, esp_credito = ?,
-           cont_dinheiro = ?, cont_pix = ?, cont_debito = ?, cont_credito = ?
+           esp_dinheiro = ?, esp_pix = ?, esp_debito = ?, esp_credito = ?, esp_outros = ?,
+           cont_dinheiro = ?, cont_pix = ?, cont_debito = ?, cont_credito = ?, cont_outros = ?
          WHERE id = ? AND status = 'aberto'`
-      ).run(esp.dinheiro, esp.pix, esp.debito, esp.credito, contado.dinheiro, contado.pix, contado.debito, contado.credito, sx.id);
+      ).run(esp.dinheiro, esp.pix, esp.debito, esp.credito, esp.outros, contado.dinheiro, contado.pix, contado.debito, contado.credito, contado.outros, sx.id);
       const fechada = db.prepare('SELECT * FROM caixa_sessoes WHERE id = ?').get(sx.id);
       const comDiferenca = maiorDiferencaSessao(fechada) > centavos(caixaLimiteDiferenca());
       setFlash(
@@ -5294,7 +5314,7 @@ async function handler(req, res) {
         o.pagamentos = osPgs.filter((p) => p.os_id === o.id);
         o.total = totalOS(o);
       }
-      const parcelasDinheiro = db.prepare("SELECT * FROM caixa_movimentos WHERE sessao_id = ? AND tipo = 'entrada' AND parcela_id IS NOT NULL ORDER BY id ASC").all(sx.id);
+      const parcelasDinheiro = db.prepare("SELECT * FROM caixa_movimentos WHERE sessao_id = ? AND tipo IN ('entrada', 'recebimento') AND parcela_id IS NOT NULL ORDER BY id ASC").all(sx.id);
       return send(res, 200, caixaSessaoPage({
         osSessao,
         parcelasDinheiro,

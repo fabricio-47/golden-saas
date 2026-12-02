@@ -50,7 +50,7 @@ const TIPOS_DOCUMENTO = {
   outros: 'Outros',
 };
 const CATEGORIAS_DESPESA = ['Revisão', 'Peças', 'Pneu', 'Freio/pastilha', 'Bateria', 'Elétrica', 'Funilaria', 'Seguro', 'Rastreador', 'Reboque', 'Documentação/IPVA', 'Outros'];
-const FORMAS_PGTO = ['PIX', 'Dinheiro', 'Cartão', 'Boleto', 'Outro'];
+const FORMAS_PGTO = ['PIX', 'Dinheiro', 'Cartão de débito', 'Cartão de crédito', 'Boleto', 'Outro'];
 
 function subnav(ativo) {
   const itens = [

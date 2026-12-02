@@ -686,10 +686,10 @@ async function handleLocacaoPro(ctx) {
     if (m.acao === 'pagar') {
       if (pc.pago) { erro('Esta parcela já está paga.'); return done(() => redirect(res, voltarPara())); }
       const formaPg = txt(body.forma_pagamento);
-      // Dinheiro no balcão entra no caixa aberto do operador (quando o caixa está ligado).
-      if (caixa && String(formaPg || '').toLowerCase() === 'dinheiro' && Number(pc.valor) > 0) {
+      // Com o caixa ligado, toda forma de pagamento entra no caixa aberto do operador.
+      if (caixa && Number(pc.valor) > 0) {
         const cli = db.prepare('SELECT c.nome FROM locacoes l LEFT JOIN clientes c ON c.id = l.cliente_id WHERE l.id = ?').get(pc.locacao_id) || {};
-        const r = caixa.caixaEntradaAvulsa({ user, valor: Number(pc.valor), descricao: `Locação #${pc.locacao_id} parcela ${pc.numero}${cli.nome ? ' — ' + cli.nome : ''}`, parcelaId: pc.id });
+        const r = caixa.caixaEntradaAvulsa({ user, valor: Number(pc.valor), descricao: `Locação #${pc.locacao_id} parcela ${pc.numero}${cli.nome ? ' — ' + cli.nome : ''}`, parcelaId: pc.id, formaTexto: formaPg });
         if (!r.ok) { erro(r.erro + ' A parcela não foi baixada.'); return done(() => redirect(res, voltarPara())); }
       }
       db.prepare('UPDATE locacao_parcelas SET pago=1, data_pagamento=?, forma_pagamento=? WHERE id=?').run(hoje(), formaPg, m.id);
@@ -743,7 +743,7 @@ async function handleLocacaoPro(ctx) {
     const novoValor = num(body.valor);
     if (novoValor === null || novoValor < 0) { erro('Valor inválido.'); return done(() => redirect(res, `/locacoes/${pc.locacao_id}`)); }
     if (caixa && caixa.parcelaNoCaixa(pc.id) && Math.round(novoValor * 100) !== Math.round(Number(pc.valor) * 100)) {
-      erro('Esta parcela foi recebida em dinheiro e entrou no caixa — o valor não pode ser editado. Estorne (com o caixa aberto) e receba de novo.');
+      erro('Esta parcela entrou no caixa — o valor não pode ser editado. Estorne (com o caixa aberto) e receba de novo.');
       return done(() => redirect(res, `/locacoes/${pc.locacao_id}`));
     }
     const novaData = txt(body.data_pagamento) || pc.data_pagamento;

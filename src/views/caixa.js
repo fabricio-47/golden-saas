@@ -8,6 +8,7 @@ const FORMAS = [
   ['pix', 'Pix'],
   ['debito', 'Cartão de débito'],
   ['credito', 'Cartão de crédito'],
+  ['outros', 'Boleto / outros'],
 ];
 const FORMA_LABEL = Object.fromEntries(FORMAS);
 
@@ -111,7 +112,7 @@ function caixaPage({ user, flash, csrfToken, ativo, lojas, abertas, recentes, pe
         ${movRows ? `<table style="margin-top:10px;"><thead><tr><th>Data</th><th>Tipo</th><th>Motivo</th><th style="text-align:right;">Valor</th></tr></thead><tbody>${movRows}</tbody></table>` : ''}
 
         <h3 style="margin-top:20px;">Fechar caixa (contagem cega)</h3>
-        <p class="muted" style="margin-top:-4px;">Conte a gaveta e some os comprovantes da maquininha e do Pix. Informe o que você <strong>contou</strong> — o sistema compara com o esperado depois de fechar. Use 0 quando não houver.</p>
+        <p class="muted" style="margin-top:-4px;">Conte a gaveta e some os comprovantes da maquininha, do Pix e de boletos/outros (vendas, O.S. e parcelas de locação). Informe o que você <strong>contou</strong> — o sistema compara com o esperado depois de fechar. Use 0 quando não houver.</p>
         <form method="POST" action="/caixa/${a.id}/fechar" onsubmit="return confirm('Fechar o caixa com esses valores? Depois de fechado não dá pra alterar.');">
           <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
           <div class="form-grid">
@@ -202,7 +203,7 @@ function caixaSessaoPage({ user, flash, csrfToken, sessao: s, esperadoAgora, ven
     })
     .join('');
   const parcRows = (parcelasDinheiro || [])
-    .map((mv) => `<tr><td>${formatDate(mv.created_at)}</td><td>${escapeHtml(mv.descricao || '')}</td><td style="text-align:right;">${formatMoney(mv.valor)}</td></tr>`)
+    .map((mv) => `<tr><td>${formatDate(mv.created_at)}</td><td>${escapeHtml(mv.descricao || '')}</td><td>${FORMA_LABEL[mv.forma || 'dinheiro'] || escapeHtml(mv.forma || '')}</td><td style="text-align:right;">${formatMoney(mv.valor)}</td></tr>`)
     .join('');
   const movRows = (movimentos || [])
     .map((mv) => `<tr><td>${formatDate(mv.created_at)}</td><td>${mv.tipo === 'sangria' ? 'Sangria' : 'Suprimento'}</td><td>${escapeHtml(mv.descricao || '')}</td><td style="text-align:right;">${mv.tipo === 'sangria' ? '−' : '+'} ${formatMoney(mv.valor)}</td></tr>`)
@@ -228,7 +229,7 @@ function caixaSessaoPage({ user, flash, csrfToken, sessao: s, esperadoAgora, ven
           <thead><tr><th>Forma</th><th style="text-align:right;">Esperado</th><th style="text-align:right;">Contado</th><th>Diferença</th></tr></thead>
           <tbody>${linhasResumo}</tbody>
         </table>
-        <p class="muted" style="margin-top:8px;">Dinheiro esperado = fundo de troco + dinheiro recebido (vendas, O.S. e parcelas de locação, já sem o troco) + suprimentos − sangrias.</p>
+        <p class="muted" style="margin-top:8px;">Dinheiro esperado = fundo de troco + dinheiro recebido (vendas, O.S. e parcelas de locação, já sem o troco) + suprimentos − sangrias. As outras formas somam vendas, O.S. e parcelas de locação recebidas nesta sessão.</p>
         ${s.justificativa ? `<p><strong>Justificativa do operador:</strong> ${escapeHtml(s.justificativa)}</p>` : ''}
         ${s.status === 'conferido' ? `<p><strong>Conferido</strong> por ${escapeHtml(s.conferido_nome || '-')} em ${formatDate(s.conferido_em)}${s.conferido_obs ? ` — ${escapeHtml(s.conferido_obs)}` : ''}.</p>` : ''}
       </div>
@@ -238,7 +239,7 @@ function caixaSessaoPage({ user, flash, csrfToken, sessao: s, esperadoAgora, ven
         ${vendasRows ? `<table><thead><tr><th>Venda</th><th>Cliente</th><th>Baixa</th><th>Pagamento</th><th style="text-align:right;">Total</th></tr></thead><tbody>${vendasRows}</tbody></table>` : '<div class="empty">Nenhuma venda recebida nesta sessão.</div>'}
       </div>
       ${osRows ? `<div class="card"><h2>O.S. recebidas nesta sessão</h2><table><thead><tr><th>O.S.</th><th>Cliente</th><th>Baixa</th><th>Pagamento</th><th style="text-align:right;">Total</th></tr></thead><tbody>${osRows}</tbody></table></div>` : ''}
-      ${parcRows ? `<div class="card"><h2>Parcelas de locação em dinheiro</h2><table><thead><tr><th>Data</th><th>Descrição</th><th style="text-align:right;">Valor</th></tr></thead><tbody>${parcRows}</tbody></table></div>` : ''}
+      ${parcRows ? `<div class="card"><h2>Parcelas de locação recebidas</h2><table><thead><tr><th>Data</th><th>Descrição</th><th>Forma</th><th style="text-align:right;">Valor</th></tr></thead><tbody>${parcRows}</tbody></table></div>` : ''}
       <div class="card">
         <h2>Sangrias e suprimentos</h2>
         ${movRows ? `<table><thead><tr><th>Data</th><th>Tipo</th><th>Motivo</th><th style="text-align:right;">Valor</th></tr></thead><tbody>${movRows}</tbody></table>` : '<div class="empty">Nenhuma sangria ou suprimento.</div>'}
@@ -268,7 +269,7 @@ function caixaRelatorioPage({ user, flash, sessoes, filtros, lojas, operadores, 
         <td>${formatDate(s.aberto_em)}</td>
         <td>${formatDate(s.fechado_em)}</td>
         <td>${STATUS[s.status] || escapeHtml(s.status)}</td>
-        <td style="text-align:right;">${aberto ? '—' : formatMoney((Number(s.esp_dinheiro) || 0) + (Number(s.esp_pix) || 0) + (Number(s.esp_debito) || 0) + (Number(s.esp_credito) || 0))}</td>
+        <td style="text-align:right;">${aberto ? '—' : formatMoney(FORMAS.reduce((t, [f]) => t + (Number(s['esp_' + f]) || 0), 0))}</td>
         <td>${aberto ? '—' : difHtml(difDin)}</td>
         <td>${alerta ? (s.justificativa ? 'Justificada' : '<strong style="color:#a1352a;">Sem justificativa</strong>') : ''}</td>
       </tr>`;

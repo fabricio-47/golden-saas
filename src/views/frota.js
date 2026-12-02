@@ -163,7 +163,7 @@ function frotaPainelPage({ user, flash, modelos, clientes, csrfToken, podeGerenc
                 <div style="display:flex;gap:8px;flex-wrap:wrap;">
                   <a class="btn btn-sm btn-secondary" href="/locacoes/${loc.id}">Detalhes</a>
                   ${podeGerenciar ? `<a class="btn btn-sm btn-secondary" href="/locacoes/${loc.id}/editar">Editar</a>` : ''}
-                  ${podeGerenciar && loc.proxima_parcela_id ? `<form method="POST" action="/parcelas/${loc.proxima_parcela_id}/pagar" style="margin:0;"><input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}"><button class="btn btn-sm btn-secondary" type="submit">Receber parcela</button></form>` : ''}
+                  ${podeGerenciar && loc.proxima_parcela_id ? `<form method="POST" action="/parcelas/${loc.proxima_parcela_id}/pagar" style="margin:0;display:flex;gap:4px;"><input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}"><select name="forma_pagamento" required style="width:auto;"><option value="" disabled selected>Forma...</option><option>PIX</option><option>Dinheiro</option><option>Cartão de débito</option><option>Cartão de crédito</option><option>Boleto</option><option>Outro</option></select><button class="btn btn-sm btn-secondary" type="submit">Receber parcela</button></form>` : ''}
                   <form method="POST" action="/locacoes/${loc.id}/devolver" onsubmit="return confirm('Confirmar devolução desta moto? Ela volta pro estoque disponível.');" style="margin:0;">
                     <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}"><input type="hidden" name="voltar" value="frota">
                     <button class="btn btn-sm" type="submit">Registrar devolução</button>
@@ -628,11 +628,13 @@ function cobrancaPage({ user, flash, pendencias, pagosRecentes, total, csrfToken
           <form method="POST" action="/parcelas/${p.id}/pagar" style="margin:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
             <input type="hidden" name="voltar" value="cobranca">
-            <select name="forma_pagamento" style="width:auto;">
-              <option value="">Forma...</option>
+            <select name="forma_pagamento" style="width:auto;" required>
+              <option value="" disabled selected>Forma...</option>
               <option value="Dinheiro">Dinheiro</option>
               <option value="PIX">PIX</option>
-              <option value="Cartão">Cartão</option>
+              <option value="Cartão de débito">Cartão de débito</option>
+              <option value="Cartão de crédito">Cartão de crédito</option>
+              <option value="Boleto">Boleto</option>
               <option value="Outro">Outro</option>
             </select>
             <button class="btn btn-sm" type="submit">Marcar paga</button>
