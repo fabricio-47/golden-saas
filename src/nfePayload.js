@@ -59,6 +59,8 @@ function buildNfePayload(venda, itens, cliente, config) {
   const dentroEstado = !ufDest || ufDest === 'RJ';
   const cfopPadrao = dentroEstado ? config.cfop_padrao : config.cfop_interestadual_padrao || config.cfop_padrao;
 
+  const cstPisCofins = (soDigitos(config.pis_cofins_cst_padrao) || '49').padStart(2, '0').slice(-2);
+
   const items = mercadorias.map((it, idx) => {
     const ncm = it.ncm || config.ncm_padrao;
     const cfop = it.cfop || cfopPadrao;
@@ -85,6 +87,9 @@ function buildNfePayload(venda, itens, cliente, config) {
       valor_unitario_tributavel: +valorUnit.toFixed(2),
       icms_origem: Number(origem) || 0,
       icms_situacao_tributaria: csosn || undefined,
+      // Sem o grupo de PIS/COFINS a SEFAZ rejeita ("NF-e sem grupo do PIS").
+      pis_situacao_tributaria: cstPisCofins,
+      cofins_situacao_tributaria: cstPisCofins,
     };
   });
 

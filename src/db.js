@@ -451,6 +451,9 @@ db.exec("INSERT OR IGNORE INTO config_fiscal (id, ambiente) VALUES (1, 'homologa
 // CNPJ do emitente: a Focus exige `cnpj_emitente` na NF-e e confere com a
 // empresa dona do token — sem ele recusa com "CNPJ do emitente não autorizado".
 ensureColumn('config_fiscal', 'cnpj_emitente', 'TEXT');
+// CST de PIS/COFINS (a SEFAZ rejeita a NF-e sem esse grupo). 49 = "outras
+// operações de saída", o usual no Simples Nacional — confirmar com o contador.
+ensureColumn('config_fiscal', 'pis_cofins_cst_padrao', "TEXT NOT NULL DEFAULT '49'");
 
 // Campos fiscais dos produtos (peças). Nulos por padrão; o contador preenche.
 ensureColumn('pecas', 'ncm', 'TEXT');

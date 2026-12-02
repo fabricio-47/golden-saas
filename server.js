@@ -5510,6 +5510,7 @@ async function handler(req, res) {
            cfop_padrao = ?,
            cfop_interestadual_padrao = ?,
            csosn_padrao = ?,
+           pis_cofins_cst_padrao = ?,
            origem_padrao = ?,
            unidade_padrao = ?,
            atualizado_em = datetime('now')
@@ -5526,6 +5527,7 @@ async function handler(req, res) {
         (body.cfop_padrao || '').trim() || null,
         (body.cfop_interestadual_padrao || '').trim() || null,
         (body.csosn_padrao || '').trim() || null,
+        (String(body.pis_cofins_cst_padrao || '').replace(/\D/g, '') || '49').padStart(2, '0').slice(-2),
         origem,
         (body.unidade_padrao || 'UN').trim() || 'UN'
       );

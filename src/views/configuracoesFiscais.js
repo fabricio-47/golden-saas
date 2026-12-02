@@ -124,6 +124,10 @@ function configFiscalPage({ user, flash, config, csrfToken }) {
               <input type="text" id="csosn_padrao" name="csosn_padrao" value="${escapeHtml(c.csosn_padrao || '')}" placeholder="Ex.: 102 (Simples)">
             </div>
             <div class="field">
+              <label for="pis_cofins_cst_padrao">CST PIS/COFINS</label>
+              <input type="text" id="pis_cofins_cst_padrao" name="pis_cofins_cst_padrao" value="${escapeHtml(c.pis_cofins_cst_padrao || '49')}" placeholder="49 (usual no Simples)" inputmode="numeric">
+            </div>
+            <div class="field">
               <label for="origem_padrao">Origem da mercadoria</label>
               <select id="origem_padrao" name="origem_padrao">
                 <option value="0" ${Number(c.origem_padrao) === 0 ? 'selected' : ''}>0 — Nacional</option>
