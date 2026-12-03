@@ -5,6 +5,23 @@ const { escapeHtml, formatMoney, formatDateOnly, formatDate } = require('../util
 
 const pctTxt = (p) => (p === 'tabela' ? 'tabela' : p ? String(p).replace('.', ',') + '%' : '—');
 
+// Lista curta dos clientes que geraram a comissão, embaixo do nome do vendedor.
+// Ex.: "Moto: João Silva · Seguro: João Silva · Locação: Maria".
+function clientesResumo(itens) {
+  const vistos = new Set();
+  const partes = [];
+  for (const i of itens || []) {
+    if (!i.pago) continue;
+    const tipo = String(i.tipo || '').startsWith('Locação') ? 'Locação' : i.tipo;
+    const nome = i.cliente || 'sem cliente';
+    const chave = tipo + '|' + nome;
+    if (vistos.has(chave)) continue;
+    vistos.add(chave);
+    partes.push(`${escapeHtml(tipo)}: <strong>${escapeHtml(nome)}</strong>`);
+  }
+  return partes.length ? `<div class="muted" style="font-size:12px;margin-top:4px;line-height:1.5;">${partes.join(' · ')}</div>` : '';
+}
+
 // Situação da comissão de um vendedor no período: 'apagar', 'aguardando', 'confirmado' ou 'zero'.
 function situacao(c, pagamentosCom) {
   const pg = (pagamentosCom || []).find((p) => p.vendedor_id === c.id);
@@ -20,7 +37,7 @@ function comissoesCard({ comissoes = { lista: [], locSemVendedor: 0 }, pagamento
   const comRows = comLista
     .map((c) => {
       const det = c.itens
-        .map((i) => `<tr><td>${escapeHtml(i.tipo)}</td><td>${escapeHtml(i.ref || '')}</td><td>${escapeHtml(formatDateOnly(String(i.data || '').slice(0, 10)))}</td><td>${escapeHtml(i.cliente || '')}</td><td>${escapeHtml(i.descricao || '')}</td><td style="text-align:right;">${formatMoney(i.base)}</td><td style="text-align:right;">${pctTxt(i.pct)}</td><td style="text-align:right;">${i.pago ? formatMoney(i.valor) : '<span class="muted">parcela não paga</span>'}</td></tr>`)
+        .map((i) => `<tr><td>${escapeHtml(i.tipo)}</td><td>${escapeHtml(i.ref || '')}</td><td>${escapeHtml(formatDateOnly(String(i.data || '').slice(0, 10)))}</td><td>${i.cliente ? escapeHtml(i.cliente) : '<span class="muted">sem cliente</span>'}</td><td>${escapeHtml(i.descricao || '')}</td><td style="text-align:right;">${formatMoney(i.base)}</td><td style="text-align:right;">${pctTxt(i.pct)}</td><td style="text-align:right;">${i.pago ? formatMoney(i.valor) : '<span class="muted">parcela não paga</span>'}</td></tr>`)
         .join('');
       const sit = situacao(c, pagamentosCom);
       let acao = '';
@@ -34,7 +51,7 @@ function comissoesCard({ comissoes = { lista: [], locSemVendedor: 0 }, pagamento
       }
       return `
     <tr>
-      <td>${escapeHtml(c.nome)}</td>
+      <td>${escapeHtml(c.nome)}${clientesResumo(c.itens)}</td>
       <td style="text-align:right;">${c.modoMoto === 'tabela' ? `${c.qtdMoto} moto(s) pela tabela = <strong>${formatMoney(c.cMoto)}</strong>` : `${formatMoney(c.baseMoto)} × ${pctTxt(c.pctMoto)} = <strong>${formatMoney(c.cMoto)}</strong>`}</td>
       <td style="text-align:right;">${formatMoney(c.baseLoc)} × ${pctTxt(c.pctLoc)} = <strong>${formatMoney(c.cLoc)}</strong></td>
       <td style="text-align:right;">${formatMoney(c.baseSeg)} × ${pctTxt(c.pctSeg)} = <strong>${formatMoney(c.cSeg)}</strong></td>
