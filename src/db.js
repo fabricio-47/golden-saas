@@ -1402,4 +1402,14 @@ db.exec(`INSERT OR IGNORE INTO nivel_permissoes (nivel_id, modulo, pode_ver)
 db.exec(`INSERT OR IGNORE INTO nivel_permissoes (nivel_id, modulo, pode_ver)
   SELECT nivel_id, 'caixa', pode_ver FROM nivel_permissoes WHERE modulo = 'configuracoes'`);
 
+// Vendas nunca são apagadas do banco: só canceladas (status 'cancelada').
+// Apagar venda abre buraco na numeração (VD-xxxx) e some com o histórico
+// financeiro sem rastro. O gatilho barra qualquer DELETE, inclusive o que
+// viria em cascata ao excluir um cliente.
+db.exec(`CREATE TRIGGER IF NOT EXISTS trg_vendas_nao_excluir
+  BEFORE DELETE ON vendas
+  BEGIN
+    SELECT RAISE(ABORT, 'Vendas não podem ser excluídas. Use Cancelar venda.');
+  END`);
+
 module.exports = { db, hashPassword };

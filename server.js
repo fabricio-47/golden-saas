@@ -1818,6 +1818,21 @@ async function handler(req, res) {
     }
 
     if ((m = matchRoute('/clientes/:id/excluir', pathname)) && method === 'POST') {
+      // Excluir cliente apagava em cascata vendas, O.S., orçamentos, contratos
+      // e veículos, e deixava locações sem dono. Só exclui cliente sem histórico.
+      const conta = (sql) => db.prepare(sql).get(m.id).c;
+      const vinculos = [
+        [conta('SELECT COUNT(*) c FROM vendas WHERE cliente_id = ?'), 'venda(s)'],
+        [conta('SELECT COUNT(*) c FROM ordens_servico WHERE cliente_id = ?'), 'O.S.'],
+        [conta('SELECT COUNT(*) c FROM orcamentos WHERE cliente_id = ?'), 'orçamento(s)'],
+        [conta('SELECT COUNT(*) c FROM contratos WHERE cliente_id = ?'), 'contrato(s)'],
+        [conta('SELECT COUNT(*) c FROM locacoes WHERE cliente_id = ?'), 'locação(ões)'],
+        [conta('SELECT COUNT(*) c FROM contas_receber WHERE cliente_id = ?'), 'conta(s) a receber'],
+      ].filter(([n]) => n > 0).map(([n, nome]) => `${n} ${nome}`);
+      if (vinculos.length) {
+        setFlash(session.sessionId, 'error', `Este cliente não pode ser excluído: tem ${vinculos.join(', ')}. Vendas só podem ser canceladas.`);
+        return redirect(res, `/clientes/${m.id}`);
+      }
       db.prepare('DELETE FROM clientes WHERE id = ?').run(m.id);
       setFlash(session.sessionId, 'success', 'Cliente excluído.');
       return redirect(res, '/clientes');
