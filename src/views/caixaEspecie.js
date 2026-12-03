@@ -6,6 +6,7 @@ const { escapeHtml, formatMoney, formatDate } = require('../utils');
 const TIPOS = {
   entrada: { txt: 'Entrada (dinheiro)', cor: '#1f6b3a', sinal: '+' },
   comissao: { txt: 'Comissão paga em dinheiro', cor: '#9a6b00', sinal: '−' },
+  despesa: { txt: 'Despesa paga em dinheiro', cor: '#6b4a9a', sinal: '−' },
   fechamento: { txt: 'Recebido pelo diretor', cor: '#a1352a', sinal: '−' },
 };
 
@@ -22,6 +23,7 @@ function caixaEspeciePage({ user, flash, de, ate, loja = null, lojas = [], todas
         <td><strong>${escapeHtml(l.nome)}</strong></td>
         <td style="text-align:right;color:#1f6b3a;">${formatMoney(l.entrou)}</td>
         <td style="text-align:right;color:#9a6b00;">${l.comissao ? '− ' + formatMoney(l.comissao) : '—'}</td>
+        <td style="text-align:right;color:#6b4a9a;">${l.despesa ? '− ' + formatMoney(l.despesa) : '—'}</td>
         <td style="text-align:right;color:#a1352a;">${l.recebido ? formatMoney(l.recebido) : '—'}</td>
         <td style="text-align:right;font-weight:700;${l.aReceber > 0 ? 'color:#8a6d1f;' : l.aReceber < 0 ? 'color:#a1352a;' : ''}">${formatMoney(l.aReceber)}</td>
       </tr>`)
@@ -82,11 +84,11 @@ function caixaEspeciePage({ user, flash, de, ate, loja = null, lojas = [], todas
       <div class="card">
         <h2 style="margin-top:0;">Por loja</h2>
         ${linhasHtml ? `<table>
-          <thead><tr><th>Loja</th><th style="text-align:right;">Entrou em dinheiro</th><th style="text-align:right;">Comissão paga em dinheiro</th><th style="text-align:right;">Recebido pelo diretor</th><th style="text-align:right;">A receber</th></tr></thead>
+          <thead><tr><th>Loja</th><th style="text-align:right;">Entrou em dinheiro</th><th style="text-align:right;">Comissão paga em dinheiro</th><th style="text-align:right;">Despesas em dinheiro</th><th style="text-align:right;">Recebido pelo diretor</th><th style="text-align:right;">A receber</th></tr></thead>
           <tbody>${linhasHtml}</tbody>
-          ${linhas.length > 1 ? `<tfoot><tr><td style="font-weight:700;">Total</td><td style="text-align:right;font-weight:700;">${formatMoney(soma('entrou'))}</td><td style="text-align:right;font-weight:700;">${soma('comissao') ? '− ' + formatMoney(soma('comissao')) : '—'}</td><td style="text-align:right;font-weight:700;">${formatMoney(soma('recebido'))}</td><td style="text-align:right;font-weight:700;">${formatMoney(soma('aReceber'))}</td></tr></tfoot>` : ''}
+          ${linhas.length > 1 ? `<tfoot><tr><td style="font-weight:700;">Total</td><td style="text-align:right;font-weight:700;">${formatMoney(soma('entrou'))}</td><td style="text-align:right;font-weight:700;">${soma('comissao') ? '− ' + formatMoney(soma('comissao')) : '—'}</td><td style="text-align:right;font-weight:700;">${soma('despesa') ? '− ' + formatMoney(soma('despesa')) : '—'}</td><td style="text-align:right;font-weight:700;">${formatMoney(soma('recebido'))}</td><td style="text-align:right;font-weight:700;">${formatMoney(soma('aReceber'))}</td></tr></tfoot>` : ''}
         </table>
-        <p class="muted" style="margin:8px 0 0;">Entrou, comissão e recebido são do período escolhido. "A receber" é o saldo acumulado até a data final: dinheiro que entrou e ainda não chegou ao diretor.</p>` : '<p class="muted">Nenhuma loja para mostrar.</p>'}
+        <p class="muted" style="margin:8px 0 0;">Entrou, comissão e recebido são do período escolhido. "A receber" é o saldo acumulado até a data final: dinheiro que entrou, menos comissões e despesas pagas em dinheiro, e que ainda não chegou ao diretor. Sangria "entregue ao diretor" não desconta aqui: registre o recebimento abaixo quando pegar o dinheiro.</p>` : '<p class="muted">Nenhuma loja para mostrar.</p>'}
       </div>
 
       ${

@@ -96,7 +96,7 @@ const { orcamentosListPage, orcamentoFormPage, orcamentoShowPage } = require('./
 const { relatoriosPage } = require('./src/views/relatorios');
 const { minhasComissoesPage } = require('./src/views/minhasComissoes');
 const { comissaoTabelaPage } = require('./src/views/comissaoTabela');
-const { comissoesPagarPage } = require('./src/views/comissoesPagar');
+const { comissoesPagarPage, locacoesSemVendedorPage } = require('./src/views/comissoesPagar');
 const { configEmpresaPage } = require('./src/views/configuracoesEmpresa');
 const { empresa, LOGO_MAX_BYTES, LOGO_TIPOS } = require('./src/empresa');
 const { contasPagarListPage, contaPagarFormPage } = require('./src/views/contasPagar');
@@ -3053,6 +3053,35 @@ async function handler(req, res) {
       return send(res, 200, comissoesPagarPage({ user, flash: takeFlash(session.sessionId), de, ate, comissoes, pagamentosCom, csrfToken: session.csrfToken, loja, lojas, todas: !!todas }));
     }
 
+    // Locações sem vendedor: definir o vendedor em lote (só Direção/Gerência).
+    if (pathname === '/comissoes/locacoes-sem-vendedor' && method === 'GET') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      const { de, ate } = relatorioPeriodo(url);
+      const locs = db.prepare(
+        `SELECT l.id, l.data_saida, c.nome AS cliente_nome, f.identificacao AS modelo, pc.valor AS parcela_valor, pc.pago AS parcela_paga
+         FROM locacoes l LEFT JOIN clientes c ON c.id = l.cliente_id LEFT JOIN frota f ON f.id = l.frota_id
+         LEFT JOIN locacao_parcelas pc ON pc.locacao_id = l.id AND pc.numero = 1
+         WHERE l.vendedor_id IS NULL AND date(l.data_saida) BETWEEN ? AND ? AND COALESCE(l.status, '') <> 'cancelada'
+         ORDER BY l.data_saida ASC, l.id ASC`
+      ).all(de, ate);
+      const vendedores = db.prepare('SELECT id, name FROM users WHERE ativo = 1 ORDER BY name ASC').all();
+      return send(res, 200, locacoesSemVendedorPage({ user, flash: takeFlash(session.sessionId), de, ate, locs, vendedores, csrfToken: session.csrfToken }));
+    }
+    if (pathname === '/comissoes/locacoes-sem-vendedor' && method === 'POST') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      const volta = `/comissoes/locacoes-sem-vendedor?de=${encodeURIComponent(body.de || '')}&ate=${encodeURIComponent(body.ate || '')}`;
+      const vend = toIntOrNull(body.vendedor_id);
+      const vendOk = vend ? db.prepare('SELECT id, name FROM users WHERE id = ? AND ativo = 1').get(vend) : null;
+      const ids = (Array.isArray(body.loc_ids) ? body.loc_ids : [body.loc_ids]).map(toIntOrNull).filter(Boolean);
+      if (!vendOk || !ids.length) { setFlash(session.sessionId, 'error', 'Escolha o vendedor e marque pelo menos uma locação.'); return redirect(res, volta); }
+      // Só preenche quem ainda está sem vendedor (não troca vendedor já definido).
+      const up = db.prepare('UPDATE locacoes SET vendedor_id = ? WHERE id = ? AND vendedor_id IS NULL');
+      let n = 0;
+      for (const id of ids) n += Number(up.run(vendOk.id, id).changes) || 0;
+      setFlash(session.sessionId, 'success', `${n} locação(ões) agora com ${vendOk.name} como vendedor.`);
+      return redirect(res, volta);
+    }
+
     if (pathname === '/comissoes/pendentes.json' && method === 'GET') {
       const pend = db.prepare("SELECT id, valor, periodo_de, periodo_ate FROM comissao_pagamentos WHERE vendedor_id = ? AND status = 'aguardando' ORDER BY id").all(user.id);
       res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
@@ -3449,26 +3478,27 @@ async function handler(req, res) {
       const ids = new Set(lojasAlvo.map((l) => String(l.id)));
       // Dinheiro que entrou, comissão paga em dinheiro (sai do caixa) e o que o diretor recolheu.
       const COM = 'EXISTS (SELECT 1 FROM comissao_pagamentos cp WHERE cp.caixa_movimento_id = cm.id)';
-      const tipoCx = `CASE WHEN cm.tipo = 'entrada' THEN 'entrada' WHEN cm.tipo = 'fechamento' THEN 'fechamento' WHEN cm.tipo = 'sangria' AND ${COM} THEN 'comissao' END`;
+      const tipoCx = `CASE WHEN cm.tipo = 'entrada' THEN 'entrada' WHEN cm.tipo = 'fechamento' THEN 'fechamento' WHEN cm.tipo = 'sangria' AND ${COM} THEN 'comissao' WHEN cm.tipo = 'sangria' AND cm.destino = 'despesa' THEN 'despesa' END`;
       const resumo = db.prepare(
         `SELECT cm.loja_id,
                 COALESCE(SUM(CASE WHEN ${tipoCx} = 'entrada' AND date(cm.created_at, '-3 hours') BETWEEN ? AND ? THEN cm.valor END), 0) AS entrou,
                 COALESCE(SUM(CASE WHEN ${tipoCx} = 'comissao' AND date(cm.created_at, '-3 hours') BETWEEN ? AND ? THEN cm.valor END), 0) AS comissao,
+                COALESCE(SUM(CASE WHEN ${tipoCx} = 'despesa' AND date(cm.created_at, '-3 hours') BETWEEN ? AND ? THEN cm.valor END), 0) AS despesa,
                 COALESCE(SUM(CASE WHEN ${tipoCx} = 'fechamento' AND date(cm.created_at, '-3 hours') BETWEEN ? AND ? THEN cm.valor END), 0) AS recebido,
                 COALESCE(SUM(CASE WHEN date(cm.created_at, '-3 hours') <= ? THEN
-                  CASE ${tipoCx} WHEN 'entrada' THEN cm.valor WHEN 'comissao' THEN -cm.valor WHEN 'fechamento' THEN -cm.valor ELSE 0 END END), 0) AS a_receber
+                  CASE ${tipoCx} WHEN 'entrada' THEN cm.valor WHEN 'comissao' THEN -cm.valor WHEN 'despesa' THEN -cm.valor WHEN 'fechamento' THEN -cm.valor ELSE 0 END END), 0) AS a_receber
          FROM caixa_movimentos cm GROUP BY cm.loja_id`
-      ).all(de, ate, de, ate, de, ate, ate);
+      ).all(de, ate, de, ate, de, ate, de, ate, ate);
       const porLoja = new Map(resumo.map((r) => [String(r.loja_id), r]));
       const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
       const linhas = lojasAlvo.map((l) => {
         const r = porLoja.get(String(l.id)) || {};
-        return { id: l.id, nome: l.nome, entrou: r2(r.entrou), comissao: r2(r.comissao), recebido: r2(r.recebido), aReceber: r2(r.a_receber) };
+        return { id: l.id, nome: l.nome, entrou: r2(r.entrou), comissao: r2(r.comissao), despesa: r2(r.despesa), recebido: r2(r.recebido), aReceber: r2(r.a_receber) };
       });
       // Movimento antigo sem loja só aparece para quem enxerga todas.
       const semLoja = porLoja.get('null');
       if (todas && semLoja && (semLoja.entrou || semLoja.recebido || semLoja.a_receber)) {
-        linhas.push({ id: null, nome: 'Sem loja (lançamentos antigos)', entrou: r2(semLoja.entrou), comissao: r2(semLoja.comissao), recebido: r2(semLoja.recebido), aReceber: r2(semLoja.a_receber) });
+        linhas.push({ id: null, nome: 'Sem loja (lançamentos antigos)', entrou: r2(semLoja.entrou), comissao: r2(semLoja.comissao), despesa: r2(semLoja.despesa), recebido: r2(semLoja.recebido), aReceber: r2(semLoja.a_receber) });
       }
       const movimentos = db.prepare(
         `SELECT cm.*, ${tipoCx} AS tipo_cx, l.nome AS loja_nome FROM caixa_movimentos cm LEFT JOIN lojas l ON l.id = cm.loja_id
@@ -5688,9 +5718,28 @@ async function handler(req, res) {
         setFlash(session.sessionId, 'error', 'Informe o tipo, um valor maior que zero e o motivo.');
         return redirect(res, '/caixa');
       }
-      db.prepare('INSERT INTO caixa_movimentos (tipo, valor, descricao, usuario_id, sessao_id, loja_id) VALUES (?, ?, ?, ?, ?, ?)')
-        .run(tipo, valor, motivo, user.id, sx.id, sx.loja_id);
-      setFlash(session.sessionId, 'success', `${tipo === 'sangria' ? 'Sangria registrada' : 'Suprimento registrado'}: ${formatMoney(valor)}.`);
+      // Sangria precisa dizer para onde foi o dinheiro: entregue ao diretor ou despesa da loja.
+      const destino = tipo === 'sangria' ? (['diretor', 'despesa'].includes(body.destino) ? body.destino : null) : null;
+      if (tipo === 'sangria' && !destino) {
+        setFlash(session.sessionId, 'error', 'Na sangria, diga para onde foi o dinheiro: entregue ao diretor ou despesa da loja.');
+        return redirect(res, '/caixa');
+      }
+      db.exec('BEGIN');
+      try {
+        let contaId = null;
+        if (destino === 'despesa') {
+          // Despesa paga com dinheiro da gaveta: entra em Contas a Pagar já paga, na loja.
+          contaId = db.prepare(
+            "INSERT INTO contas_pagar (descricao, valor, vencimento, status, forma_pagamento, loja_id, fornecedor_id, observacoes, pago_em) VALUES (?, ?, date('now', '-3 hours'), 'pago', 'Dinheiro', ?, NULL, ?, datetime('now'))"
+          ).run(`DESPESA EM DINHEIRO: ${motivo}`.slice(0, 200), valor, sx.loja_id, `Sangria do caixa de ${user.name}.`).lastInsertRowid;
+        }
+        db.prepare('INSERT INTO caixa_movimentos (tipo, valor, descricao, usuario_id, sessao_id, loja_id, destino, conta_pagar_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(tipo, valor, motivo, user.id, sx.id, sx.loja_id, destino, contaId);
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      setFlash(session.sessionId, 'success', tipo === 'sangria'
+        ? `Sangria registrada: ${formatMoney(valor)} (${destino === 'despesa' ? 'despesa da loja — lançada em Contas a Pagar como paga' : 'entregue ao diretor'}).`
+        : `Suprimento registrado: ${formatMoney(valor)}.`);
       return redirect(res, '/caixa');
     }
 

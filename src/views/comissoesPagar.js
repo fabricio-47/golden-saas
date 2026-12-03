@@ -86,7 +86,7 @@ function comissoesCard({ comissoes = { lista: [], locSemVendedor: 0 }, pagamento
         ${(pagamentosCom || []).length ? `<h3 style="margin:18px 0 6px;">Pagamentos de comissão que cobrem este período</h3>
           <table><thead><tr><th>Vendedor</th><th>Período</th><th style="text-align:right;">Valor</th><th>Forma</th><th>Pago em</th><th>Pago por</th><th>Situação</th><th></th></tr></thead><tbody>${pagamentosCom.map((p) => `<tr><td>${escapeHtml(p.vendedor_nome)}${todas && p.loja_nome ? `<div class="muted" style="font-size:12px;">${escapeHtml(p.loja_nome)}</div>` : ''}</td><td>${escapeHtml(formatDateOnly(p.periodo_de))} a ${escapeHtml(formatDateOnly(p.periodo_ate))}</td><td style="text-align:right;">${formatMoney(p.valor)}</td><td>${escapeHtml(FORMA_TXT[p.forma_pagamento] || '—')}</td><td>${escapeHtml(formatDate(p.pago_em))}</td><td>${escapeHtml(p.pago_por_nome || '')}</td><td>${p.status === 'confirmado' ? `<span class="badge badge-ok">Confirmado ${escapeHtml(formatDate(p.confirmado_em))}</span>` : '<span class="badge badge-orcamento">Aguardando o vendedor</span>'}</td><td>${p.status === 'aguardando' && podePagar ? `<form method="POST" action="/comissoes/${p.id}/cancelar" style="margin:0;" onsubmit="return confirm('Cancelar este pagamento de comissão? O lançamento em Contas a Pagar também sai e, se foi em dinheiro com o caixa ainda aberto, a sangria é desfeita.');"><input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">${voltaInput}${voltaLoja}<button class="btn btn-secondary btn-sm" type="submit">Cancelar</button></form>` : ''}</td></tr>`).join('')}</tbody></table>
           <p class="muted" style="margin:6px 0 0;">O valor pago fica gravado com o cálculo do momento. Se uma venda mudar depois, cancele (enquanto não confirmado) e pague de novo.</p>` : ''}
-        ${comissoes && comissoes.locSemVendedor ? `<p class="muted" style="margin:10px 0 0;">⚠ ${comissoes.locSemVendedor} locação(ões) no período sem vendedor — não entram na comissão. Defina o vendedor em Locação → Editar.</p>` : ''}
+        ${comissoes && comissoes.locSemVendedor ? `<p class="muted" style="margin:10px 0 0;">⚠ ${comissoes.locSemVendedor} locação(ões) no período sem vendedor — não entram na comissão. <a class="link-btn" href="/comissoes/locacoes-sem-vendedor?de=${escapeHtml(de)}&ate=${escapeHtml(ate)}">Definir vendedor em lote</a></p>` : ''}
       </div>`;
 }
 
@@ -153,4 +153,48 @@ function comissoesPagarPage({ user, flash, de, ate, comissoes, pagamentosCom = [
   });
 }
 
-module.exports = { comissoesCard, comissoesPagarPage };
+// Locações sem vendedor: definir o vendedor de várias de uma vez.
+function locacoesSemVendedorPage({ user, flash, de, ate, locs = [], vendedores = [], csrfToken = '' }) {
+  const opts = vendedores.map((v) => `<option value="${v.id}">${escapeHtml(v.name)}</option>`).join('');
+  const rows = locs.map((l) => `
+      <tr>
+        <td><input type="checkbox" name="loc_ids" value="${l.id}" class="lsv-ck"></td>
+        <td><a class="link-btn" href="/locacoes/${l.id}/editar">#${l.id}</a></td>
+        <td>${escapeHtml(formatDateOnly(String(l.data_saida || '').slice(0, 10)))}</td>
+        <td>${escapeHtml(l.cliente_nome || 'sem cliente')}</td>
+        <td>${escapeHtml(l.modelo || '')}</td>
+        <td style="text-align:right;">${l.parcela_valor != null ? formatMoney(l.parcela_valor) : '—'}</td>
+        <td>${l.parcela_paga ? '<span class="badge badge-ok">paga</span>' : '<span class="muted">em aberto</span>'}</td>
+      </tr>`).join('');
+  return layout({
+    title: 'Locações sem vendedor',
+    activeNav: 'comissoes-pagar',
+    user,
+    flash,
+    children: `
+      <div class="page-header"><div>
+        <h1>Locações sem vendedor</h1>
+        <p class="subtitle">Sem vendedor a locação não gera comissão. Marque as locações, escolha o vendedor e salve. <a class="link-btn" href="/comissoes?de=${escapeHtml(de)}&ate=${escapeHtml(ate)}">Voltar para Comissões a pagar</a></p>
+      </div></div>
+      <div class="card">
+        <form method="GET" action="/comissoes/locacoes-sem-vendedor" class="form-grid" style="align-items:end;">
+          <div class="field"><label for="de">Saída de</label><input type="date" id="de" name="de" value="${escapeHtml(de)}"></div>
+          <div class="field"><label for="ate">Até</label><input type="date" id="ate" name="ate" value="${escapeHtml(ate)}"></div>
+          <div class="field"><button class="btn" type="submit">Ver período</button></div>
+        </form>
+      </div>
+      <div class="card">
+        ${locs.length ? `<form method="POST" action="/comissoes/locacoes-sem-vendedor" onsubmit="var n=this.querySelectorAll('.lsv-ck:checked').length;if(!n){alert('Marque pelo menos uma locação.');return false;}return confirm('Definir ' + this.vendedor_id.options[this.vendedor_id.selectedIndex].text + ' como vendedor de ' + n + ' locação(ões)?');">
+          <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}"><input type="hidden" name="de" value="${escapeHtml(de)}"><input type="hidden" name="ate" value="${escapeHtml(ate)}">
+          <div class="form-grid" style="align-items:end;margin-bottom:10px;">
+            <div class="field"><label for="vendedor_id">Vendedor para as marcadas</label><select id="vendedor_id" name="vendedor_id" required><option value="">Escolha…</option>${opts}</select></div>
+            <div class="field"><button class="btn" type="submit">Salvar vendedor</button></div>
+          </div>
+          <table><thead><tr><th><input type="checkbox" title="Marcar todas" onclick="document.querySelectorAll('.lsv-ck').forEach(function(c){c.checked=this.checked;}, this)"></th><th>Locação</th><th>Saída</th><th>Cliente</th><th>Moto</th><th style="text-align:right;">1ª parcela</th><th>Situação</th></tr></thead><tbody>${rows}</tbody></table>
+        </form>
+        <p class="muted" style="margin:8px 0 0;">${locs.length} locação(ões) sem vendedor no período. A comissão de locação entra quando a 1ª parcela está paga.</p>` : '<p class="muted">Nenhuma locação sem vendedor neste período. 👍</p>'}
+      </div>`,
+  });
+}
+
+module.exports = { locacoesSemVendedorPage, comissoesCard, comissoesPagarPage };

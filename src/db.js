@@ -1363,6 +1363,9 @@ ensureColumn('ordens_servico', 'comprovante_nome', 'TEXT');
 ensureColumn('caixa_movimentos', 'os_id', 'INTEGER');
 ensureColumn('caixa_movimentos', 'parcela_id', 'INTEGER');
 ensureColumn('caixa_movimentos', 'forma', 'TEXT');
+// Sangria: 'diretor' (dinheiro entregue ao diretor) ou 'despesa' (gasto da loja).
+ensureColumn('caixa_movimentos', 'destino', 'TEXT');
+ensureColumn('caixa_movimentos', 'conta_pagar_id', 'INTEGER');
 ensureColumn('caixa_sessoes', 'esp_outros', 'REAL');
 ensureColumn('caixa_sessoes', 'cont_outros', 'REAL');
 

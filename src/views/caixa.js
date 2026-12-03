@@ -86,7 +86,7 @@ function caixaPage({ user, flash, csrfToken, ativo, lojas, abertas, recentes, pe
     .map((a) => {
       const movRows = (a.movimentos || [])
         .map(
-          (mv) => `<tr><td>${formatDate(mv.created_at)}</td><td>${mv.tipo === 'sangria' ? 'Sangria (saída)' : 'Suprimento (entrada)'}</td><td>${escapeHtml(mv.descricao || '')}</td><td style="text-align:right;">${mv.tipo === 'sangria' ? '−' : '+'} ${formatMoney(mv.valor)}</td></tr>`
+          (mv) => `<tr><td>${formatDate(mv.created_at)}</td><td>${mv.tipo === 'sangria' ? (mv.destino === 'despesa' ? 'Sangria — despesa' : mv.destino === 'diretor' ? 'Sangria — ao diretor' : 'Sangria (saída)') : 'Suprimento (entrada)'}</td><td>${escapeHtml(mv.descricao || '')}</td><td style="text-align:right;">${mv.tipo === 'sangria' ? '−' : '+'} ${formatMoney(mv.valor)}</td></tr>`
         )
         .join('');
       return `
@@ -99,9 +99,16 @@ function caixaPage({ user, flash, csrfToken, ativo, lojas, abertas, recentes, pe
           <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
           <div class="form-grid">
             <div class="field"><label>Tipo</label>
-              <select name="tipo" required>
-                <option value="sangria">Sangria — tirar dinheiro da gaveta (cofre, despesa)</option>
+              <select name="tipo" required onchange="var d=this.form.querySelector('.cx-destino');d.style.display=this.value==='sangria'?'':'none';d.querySelector('select').required=this.value==='sangria';">
+                <option value="sangria">Sangria — tirar dinheiro da gaveta</option>
                 <option value="suprimento">Suprimento — colocar dinheiro na gaveta (troco)</option>
+              </select>
+            </div>
+            <div class="field cx-destino"><label>Para onde foi o dinheiro?</label>
+              <select name="destino" required>
+                <option value="">Escolha…</option>
+                <option value="diretor">Entregue ao diretor / cofre</option>
+                <option value="despesa">Despesa da loja (pagou algo)</option>
               </select>
             </div>
             <div class="field"><label>Valor (R$)</label><input type="number" name="valor" min="0.01" step="0.01" required></div>
@@ -206,7 +213,7 @@ function caixaSessaoPage({ user, flash, csrfToken, sessao: s, esperadoAgora, ven
     .map((mv) => `<tr><td>${formatDate(mv.created_at)}</td><td>${escapeHtml(mv.descricao || '')}</td><td>${FORMA_LABEL[mv.forma || 'dinheiro'] || escapeHtml(mv.forma || '')}</td><td style="text-align:right;">${formatMoney(mv.valor)}</td></tr>`)
     .join('');
   const movRows = (movimentos || [])
-    .map((mv) => `<tr><td>${formatDate(mv.created_at)}</td><td>${mv.tipo === 'sangria' ? 'Sangria' : 'Suprimento'}</td><td>${escapeHtml(mv.descricao || '')}</td><td style="text-align:right;">${mv.tipo === 'sangria' ? '−' : '+'} ${formatMoney(mv.valor)}</td></tr>`)
+    .map((mv) => `<tr><td>${formatDate(mv.created_at)}</td><td>${mv.tipo === 'sangria' ? (mv.destino === 'despesa' ? 'Sangria — despesa' : mv.destino === 'diretor' ? 'Sangria — ao diretor' : 'Sangria') : 'Suprimento'}</td><td>${escapeHtml(mv.descricao || '')}</td><td style="text-align:right;">${mv.tipo === 'sangria' ? '−' : '+'} ${formatMoney(mv.valor)}</td></tr>`)
     .join('');
 
   return layout({
