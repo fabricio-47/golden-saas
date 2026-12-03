@@ -11,7 +11,7 @@ function configAssistentePage({ user, flash, instrucoes = '', perguntas = [], li
         <td style="white-space:nowrap;">${escapeHtml(formatDate(p.created_at))}</td>
         <td>${escapeHtml(p.usuario || '-')}</td>
         <td>${escapeHtml(p.pergunta || '')}</td>
-        <td>${p.erro ? '<span class="badge badge-desativada">erro</span>' : ''}</td>
+        <td>${p.erro ? `<span class="badge badge-desativada" title="${escapeHtml(p.erro)}">não respondeu</span><div class="muted" style="font-size:11px;max-width:260px;">${escapeHtml(String(p.erro).slice(0, 120))}</div>` : '<span class="badge badge-ok">respondida</span>'}</td>
       </tr>`).join('');
   return layout({
     title: 'Assistente IA',

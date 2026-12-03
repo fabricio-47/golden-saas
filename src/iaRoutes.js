@@ -183,8 +183,19 @@ function erroPassageiro(status, msg) {
   return /high demand|overloaded|unavailable|try again later|temporar|rate limit|quota/i.test(String(msg || ''));
 }
 
-async function chamarGemini(payload) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(MODELO)}:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`;
+// Modelo em uso. Se o Google aposentar o modelo configurado (IA_MODELO no Render),
+// o sistema troca sozinho pelo modelo que a própria API indicar (ou o reserva) e
+// segue usando esse até reiniciar — o assistente não fica fora do ar por isso.
+const MODELO_RESERVA = 'gemini-3.5-flash-lite';
+let modeloAtivo = MODELO;
+const modeloAposentado = (msg) => /no longer available|is not found|not found for API|not supported for generateContent|deprecated|has been retired/i.test(String(msg || ''));
+function modeloSugerido(msg) {
+  const m = String(msg || '').match(/use (?:the )?models\/([A-Za-z0-9._-]+)/i);
+  return m ? m[1] : null;
+}
+
+async function chamarGemini(payload, trocouModelo = false) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modeloAtivo)}:generateContent?key=${encodeURIComponent(process.env.GEMINI_API_KEY)}`;
   let ultimoErro = null;
   for (let tentativa = 0; tentativa <= MAX_TENTATIVAS; tentativa++) {
     let resp;
@@ -203,6 +214,12 @@ async function chamarGemini(payload) {
     const json = await resp.json().catch(() => ({}));
     if (resp.ok) return json;
     const msg = (json.error && json.error.message) || `Erro ${resp.status} na API da IA`;
+    if (!trocouModelo && modeloAposentado(msg)) {
+      const novo = modeloSugerido(msg) || MODELO_RESERVA;
+      console.warn(`[ia] modelo ${modeloAtivo} indisponível; trocando para ${novo}. Atualize IA_MODELO no Render.`);
+      modeloAtivo = novo;
+      return chamarGemini(payload, true);
+    }
     if (erroPassageiro(resp.status, msg) && tentativa < MAX_TENTATIVAS) {
       ultimoErro = new Error(msg);
       await dormir(ESPERA_MS[tentativa]); // espera e tenta de novo (modelo lotado)
