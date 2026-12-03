@@ -27,7 +27,7 @@ function clientesResumo(itens) {
 function situacao(c, pagamentosCom) {
   const pg = (pagamentosCom || []).find((p) => p.vendedor_id === c.id && (c.lojaId == null || p.loja_id == null || String(p.loja_id) === String(c.lojaId)));
   if (pg) return pg.status === 'confirmado' ? 'confirmado' : 'aguardando';
-  return c.total > 0 ? 'apagar' : 'zero';
+  return 'apagar'; // todo funcionário sem pagamento no período tem o botão de pagar
 }
 
 // Bloco "Comissões no período" — usado em Relatórios e em Financeiro → Comissões a pagar.
@@ -49,12 +49,20 @@ function comissoesCard({ comissoes = { lista: [], locSemVendedor: 0 }, pagamento
       else if (sit === 'aguardando') acao = '<span class="badge badge-orcamento">Pago · aguardando confirmação</span>';
       else if (sit === 'apagar' && !podePagar) acao = '<a class="link-btn" href="/comissoes">Pagar em Comissões a pagar</a>';
       else if (sit === 'apagar') {
-        acao = `<form method="POST" action="/comissoes/pagar" style="margin:0;display:flex;gap:6px;justify-content:flex-end;align-items:center;" onsubmit="return confirm('Registrar pagamento de ${formatMoney(c.total)} para ${escapeHtml(c.nome).replace(/'/g, '')} em ' + this.forma_pagamento.options[this.forma_pagamento.selectedIndex].text + '? Entra em Contas a Pagar desta loja como pago (dinheiro sai do seu caixa como sangria) e ele recebe o aviso para confirmar com a senha.');">
+        const semPct = (c.modoMoto !== 'tabela' && !c.pctMoto) || !c.pctLoc || !c.pctSeg;
+        const avisoPct = semPct ? `<div style="font-size:12px;color:#a1352a;margin-top:4px;">⚠ % de comissão não configurado. <a class="link-btn" href="/usuarios/${c.id}/editar">Configurar</a></div>` : '';
+        const nomeJs = escapeHtml(c.nome).replace(/'/g, '');
+        acao = `<form method="POST" action="/comissoes/pagar" style="margin:0;display:flex;flex-direction:column;gap:6px;align-items:flex-end;" onsubmit="var v=this.valor.value.trim();if(!v){alert('Informe o valor a pagar.');return false;}var calc='${c.total.toFixed(2).replace('.', ',')}';if(v.replace(/\\./g,'')!==calc&&!this.observacoes.value.trim()){alert('Valor diferente do calculado (R$ '+calc+'): escreva o motivo.');this.observacoes.focus();return false;}return confirm('Registrar pagamento de R$ ' + v + ' para ${nomeJs} em ' + this.forma_pagamento.options[this.forma_pagamento.selectedIndex].text + '? Entra em Contas a Pagar desta loja como pago (dinheiro sai do seu caixa como sangria) e ele recebe o aviso para confirmar com a senha.');">
           <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}"><input type="hidden" name="vendedor_id" value="${c.id}">
           <input type="hidden" name="loja_id" value="${c.lojaId || (loja && loja.id) || ''}">${voltaLoja}
           <input type="hidden" name="de" value="${escapeHtml(de)}"><input type="hidden" name="ate" value="${escapeHtml(ate)}">${voltaInput}
-          <select name="forma_pagamento" required style="width:auto;"><option value="">Forma…</option><option value="pix">Pix</option><option value="dinheiro">Dinheiro (sai do caixa)</option><option value="transferencia">Transferência</option></select>
-          <button class="btn btn-sm" type="submit">💰 Paguei</button></form>`;
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input name="valor" inputmode="decimal" placeholder="Valor R$" value="${c.total > 0 ? c.total.toFixed(2).replace('.', ',') : ''}" style="width:110px;text-align:right;" title="Calculado: ${formatMoney(c.total)}. Pode alterar (com motivo).">
+            <select name="forma_pagamento" required style="width:auto;"><option value="">Forma…</option><option value="pix">Pix</option><option value="dinheiro">Dinheiro (sai do caixa)</option><option value="transferencia">Transferência</option></select>
+            <button class="btn btn-sm" type="submit">💰 Pagar</button>
+          </div>
+          <input name="observacoes" placeholder="Motivo (obrigatório se mudar o valor)" style="width:100%;max-width:330px;font-size:12px;">
+          ${avisoPct}</form>`;
       }
       return `
     <tr>
@@ -96,7 +104,7 @@ function comissoesPagarPage({ user, flash, de, ate, comissoes, pagamentosCom = [
   let aPagar = 0; let qtdAPagar = 0; let aguardando = 0; let confirmado = 0;
   for (const c of lista) {
     const sit = situacao(c, pagamentosCom);
-    if (sit === 'apagar') { aPagar += c.total; qtdAPagar += 1; }
+    if (sit === 'apagar' && c.total > 0) { aPagar += c.total; qtdAPagar += 1; }
   }
   for (const p of pagamentosCom) {
     if (p.status === 'confirmado') confirmado += Number(p.valor) || 0;
