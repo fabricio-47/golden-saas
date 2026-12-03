@@ -4796,7 +4796,15 @@ async function handler(req, res) {
     }
     if ((m = matchRoute('/frota/:id/excluir', pathname)) && method === 'POST') {
       if (!gestaoLocacao(user)) return forbidden(res);
-      db.prepare('DELETE FROM frota WHERE id = ?').run(m.id); // CASCADE apaga as locações do modelo
+      // Excluir o modelo apaga em cascata as locações (parcelas, fotos, contratos) e as motos dele.
+      // Só deixa excluir modelo vazio; com histórico, o caminho é "Juntar" em outro modelo.
+      const usoLoc = db.prepare('SELECT COUNT(*) c FROM locacoes WHERE frota_id = ?').get(m.id).c;
+      const usoUni = db.prepare('SELECT COUNT(*) c FROM frota_unidades WHERE frota_id = ?').get(m.id).c;
+      if (usoLoc || usoUni) {
+        setFlash(session.sessionId, 'error', `Este modelo não pode ser excluído: tem ${usoLoc} locação(ões) e ${usoUni} moto(s) cadastradas, e excluir apagaria tudo isso. Para tirar um modelo duplicado, use Motos → "Juntar com outro modelo".`);
+        return redirect(res, '/frota/' + m.id + '/editar');
+      }
+      db.prepare('DELETE FROM frota WHERE id = ?').run(m.id);
       setFlash(session.sessionId, 'success', 'Modelo removido da frota.');
       return redirect(res, '/frota');
     }

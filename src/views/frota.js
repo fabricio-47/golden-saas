@@ -678,7 +678,7 @@ function frotaFormPage({ user, flash, moto, csrfToken }) {
         </form>
         ${
           isEdit
-            ? `<form method="POST" action="/frota/${m.id}/excluir" onsubmit="return confirm('Excluir este modelo e todo o histórico de locações dele?');" style="margin-top:12px;">
+            ? `<form method="POST" action="/frota/${m.id}/excluir" onsubmit="return confirm('Excluir este modelo? Só é possível se ele não tiver locações nem motos cadastradas. Modelo duplicado: use Motos → Juntar com outro modelo.');" style="margin-top:12px;">
           <input type="hidden" name="csrf" value="${csrfToken}">
           <button class="btn btn-danger" type="submit">Excluir modelo</button>
         </form>`
