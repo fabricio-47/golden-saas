@@ -96,6 +96,7 @@ const { orcamentosListPage, orcamentoFormPage, orcamentoShowPage } = require('./
 const { relatoriosPage } = require('./src/views/relatorios');
 const { minhasComissoesPage } = require('./src/views/minhasComissoes');
 const { comissaoTabelaPage } = require('./src/views/comissaoTabela');
+const { comissoesPagarPage } = require('./src/views/comissoesPagar');
 const { contasPagarListPage, contaPagarFormPage } = require('./src/views/contasPagar');
 const { contasReceberListPage, contaReceberFormPage } = require('./src/views/contasReceber');
 const { vendasListPage, vendaFormPage, vendaShowPage } = require('./src/views/vendas');
@@ -2950,16 +2951,21 @@ async function handler(req, res) {
       const vendId = toIntOrNull(body.vendedor_id);
       const de = /^\d{4}-\d{2}-\d{2}$/.test(body.de || '') ? body.de : null;
       const ate = /^\d{4}-\d{2}-\d{2}$/.test(body.ate || '') ? body.ate : null;
-      const volta = `/relatorios?de=${encodeURIComponent(body.de || '')}&ate=${encodeURIComponent(body.ate || '')}`;
+      const volta = `${body.volta === '/comissoes' ? '/comissoes' : '/relatorios'}?de=${encodeURIComponent(body.de || '')}&ate=${encodeURIComponent(body.ate || '')}`;
       if (!vendId || !de || !ate || de > ate) { setFlash(session.sessionId, 'error', 'Período ou vendedor inválido.'); return redirect(res, volta); }
       const dup = db.prepare("SELECT id FROM comissao_pagamentos WHERE vendedor_id = ? AND status <> 'cancelado' AND periodo_de <= ? AND periodo_ate >= ?").get(vendId, ate, de);
       if (dup) { setFlash(session.sessionId, 'error', 'Já existe pagamento de comissão desse vendedor que cobre parte desse período. Cancele o anterior se precisar refazer.'); return redirect(res, volta); }
       const c = comissaoDoVendedor(vendId, de, ate);
       if (!c || c.total <= 0) { setFlash(session.sessionId, 'error', 'Esse vendedor não tem comissão a receber no período.'); return redirect(res, volta); }
       const detalhe = JSON.stringify({ baseMoto: c.baseMoto, modoMoto: c.modoMoto, pctMoto: c.pctMoto, cMoto: c.cMoto, baseLoc: c.baseLoc, pctLoc: c.pctLoc, cLoc: c.cLoc, baseSeg: c.baseSeg, pctSeg: c.pctSeg, cSeg: c.cSeg, itens: c.itens });
-      db.prepare('INSERT INTO comissao_pagamentos (vendedor_id, periodo_de, periodo_ate, valor, detalhe, observacoes, pago_por) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(vendId, de, ate, c.total, detalhe, (body.observacoes || '').trim() || null, user.id);
-      setFlash(session.sessionId, 'success', `Pagamento de ${formatMoney(c.total)} registrado para ${c.nome}. Aguardando ele confirmar o recebimento com a senha.`);
+      // Lança também em Contas a Pagar (já como pago), para o financeiro bater com a comissão.
+      const fmtD = (d) => d.split('-').reverse().join('/');
+      const contaCom = db.prepare(
+        "INSERT INTO contas_pagar (descricao, valor, vencimento, status, forma_pagamento, loja_id, fornecedor_id, observacoes, pago_em) VALUES (?, ?, ?, 'pago', '', NULL, NULL, ?, datetime('now'))"
+      ).run(`COMISSÃO ${String(c.nome || '').toUpperCase()} (${fmtD(de)} a ${fmtD(ate)})`, c.total, ate, 'Lançado automaticamente por Financeiro → Comissões a pagar.');
+      db.prepare('INSERT INTO comissao_pagamentos (vendedor_id, periodo_de, periodo_ate, valor, detalhe, observacoes, pago_por, conta_pagar_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(vendId, de, ate, c.total, detalhe, (body.observacoes || '').trim() || null, user.id, contaCom.lastInsertRowid);
+      setFlash(session.sessionId, 'success', `Pagamento de ${formatMoney(c.total)} registrado para ${c.nome} e lançado em Contas a Pagar. Aguardando ele confirmar o recebimento com a senha.`);
       return redirect(res, volta);
     }
 
@@ -2967,11 +2973,21 @@ async function handler(req, res) {
       if (!hasManagementAccess(user)) return forbidden(res);
       const pg = db.prepare('SELECT * FROM comissao_pagamentos WHERE id = ?').get(m.id);
       if (!pg) return notFound(res);
-      const volta = `/relatorios?de=${encodeURIComponent(pg.periodo_de)}&ate=${encodeURIComponent(pg.periodo_ate)}`;
+      const volta = `${body.volta === '/comissoes' ? '/comissoes' : '/relatorios'}?de=${encodeURIComponent(pg.periodo_de)}&ate=${encodeURIComponent(pg.periodo_ate)}`;
       if (pg.status !== 'aguardando') { setFlash(session.sessionId, 'error', 'Só dá para cancelar pagamento que ainda não foi confirmado pelo vendedor.'); return redirect(res, volta); }
       db.prepare("UPDATE comissao_pagamentos SET status = 'cancelado', cancelado_em = datetime('now') WHERE id = ?").run(m.id);
-      setFlash(session.sessionId, 'success', 'Pagamento de comissão cancelado.');
+      if (pg.conta_pagar_id) db.prepare('DELETE FROM contas_pagar WHERE id = ?').run(pg.conta_pagar_id);
+      setFlash(session.sessionId, 'success', 'Pagamento de comissão cancelado (e retirado de Contas a Pagar).');
       return redirect(res, volta);
+    }
+
+    // Financeiro → Comissões a pagar (só Direção/Gerência): todas as lojas.
+    if (pathname === '/comissoes' && method === 'GET') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      const { de, ate } = relatorioPeriodo(url);
+      const comissoes = calcularComissoes(user, de, ate, { todasLojas: true });
+      const pagamentosCom = pagamentosComissao("cp.status <> 'cancelado' AND cp.periodo_de <= ? AND cp.periodo_ate >= ?", [ate, de]);
+      return send(res, 200, comissoesPagarPage({ user, flash: takeFlash(session.sessionId), de, ate, comissoes, pagamentosCom, csrfToken: session.csrfToken }));
     }
 
     if (pathname === '/comissoes/pendentes.json' && method === 'GET') {

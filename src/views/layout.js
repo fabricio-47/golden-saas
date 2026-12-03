@@ -402,7 +402,8 @@ function layout({ title, activeNav, user, flash, children }) {
         { key: 'caixa-especie', href: '/financeiro/caixa-especie', label: 'Caixa em espécie', modulo: 'financeiro' },
         { key: 'contas-pagar', href: '/contas-pagar', label: 'Contas a Pagar', modulo: 'financeiro' },
         { key: 'contas-receber', href: '/contas-receber', label: 'Contas a Receber', modulo: 'financeiro' },
-      ].filter((item) => podeVer(item.modulo)),
+        { key: 'comissoes-pagar', href: '/comissoes', label: 'Comissões a pagar', modulo: 'financeiro', soGerencia: true },
+      ].filter((item) => podeVer(item.modulo) && (!item.soGerencia || canManage)),
     },
     { type: 'link', key: 'contratos', href: '/contratos', label: 'Contratos', modulo: null },
   ]

@@ -441,6 +441,8 @@ db.exec(`
     cancelado_em TEXT
   );
 `);
+// Lançamento em Contas a Pagar criado junto com o pagamento da comissão.
+ensureColumn('comissao_pagamentos', 'conta_pagar_id', 'INTEGER');
 ensureColumn('pecas', 'loja_id', 'INTEGER');
 ensureColumn('pecas', 'fornecedor_id', 'INTEGER');
 ensureColumn('contas_receber', 'venda_id', 'INTEGER');
