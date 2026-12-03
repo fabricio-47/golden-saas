@@ -29,6 +29,16 @@ const chk = (v) => (v === '1' || v === 'on' || v === 'true' ? 1 : 0);
 const SQL_LOC_ATIVA_DA_UNIDADE = `(SELECT l.id FROM locacoes l WHERE l.status='ativa'
   AND (l.unidade_id = u.id OR (l.unidade_id IS NULL AND UPPER(TRIM(l.chassi)) = UPPER(TRIM(u.chassi)))) LIMIT 1)`;
 
+// Busca de cliente nas telas de cobrança: nome (sem acento/maiúscula), telefone (só dígitos), chassi, modelo ou nº da locação.
+function bateBusca(q, campos) {
+  const norm = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const termo = norm(q).trim();
+  if (!termo) return true;
+  const dig = termo.replace(/\D/g, '');
+  return termo.split(/\s+/).every((t) => campos.some((c) => norm(c).includes(t)))
+    || (dig.length >= 4 && campos.some((c) => String(c || '').replace(/\D/g, '').includes(dig)));
+}
+
 // Com motos cadastradas, quantidade e manutenção do modelo vêm delas (mantém o
 // resto do sistema, que trabalha no modo "pool", funcionando sem mudança).
 function syncModelo(frotaId) {
@@ -681,7 +691,8 @@ async function handleLocacaoPro(ctx) {
     if (!pc) return done(() => notFound(res));
     const voltarPara = () => {
       const v0 = String(body.voltar || '');
-      return v0 === 'cobranca' ? '/frota/cobranca' : v0 === 'agenda' ? '/frota/agenda-cobranca' : v0.startsWith('loc') ? `/locacoes/${int(v0.slice(3))}` : v0 === 'painel' ? '/locacao' : '/frota';
+      const qq = body.q ? '?q=' + encodeURIComponent(body.q) : '';
+      return v0 === 'cobranca' ? '/frota/cobranca' + qq : v0 === 'agenda' ? '/frota/agenda-cobranca' + qq : v0.startsWith('loc') ? `/locacoes/${int(v0.slice(3))}` : v0 === 'painel' ? '/locacao' : '/frota';
     };
     if (m.acao === 'pagar') {
       if (pc.pago) { erro('Esta parcela já está paga.'); return done(() => redirect(res, voltarPara())); }
@@ -719,7 +730,8 @@ async function handleLocacaoPro(ctx) {
       ok('Pagamento da parcela desfeito.');
     }
     const v = String(body.voltar || '');
-    const dest = v === 'cobranca' ? '/frota/cobranca' : v === 'agenda' ? '/frota/agenda-cobranca' : v.startsWith('loc') ? `/locacoes/${int(v.slice(3))}` : v === 'painel' ? '/locacao' : '/frota';
+    const qq = body.q ? '?q=' + encodeURIComponent(body.q) : '';
+    const dest = v === 'cobranca' ? '/frota/cobranca' + qq : v === 'agenda' ? '/frota/agenda-cobranca' + qq : v.startsWith('loc') ? `/locacoes/${int(v.slice(3))}` : v === 'painel' ? '/locacao' : '/frota';
     return done(() => redirect(res, dest));
   }
 
@@ -757,7 +769,9 @@ async function handleLocacaoPro(ctx) {
     if (!ger) return done(() => forbidden(res));
     const parcelas = db.prepare(`SELECT p.id, p.valor, p.vencimento, p.numero, p.locacao_id, c.nome cliente_nome, c.telefone cliente_telefone, f.identificacao modelo FROM locacao_parcelas p JOIN locacoes l ON l.id=p.locacao_id LEFT JOIN clientes c ON c.id=l.cliente_id LEFT JOIN frota f ON f.id=l.frota_id WHERE p.pago=0 AND p.valor>0 ORDER BY p.vencimento ASC`).all();
     const nomeEmpresa = empresa().nome;
-    return done(() => send(res, 200, V.agendaCobrancaPage({ user, flash: flash(), parcelas, hoje: hoje(), empresa: nomeEmpresa, csrfToken })));
+    const q = String(url.searchParams.get('q') || '').trim();
+    const lista = q ? parcelas.filter((p) => bateBusca(q, [p.cliente_nome, p.cliente_telefone, p.modelo, '#' + p.locacao_id])) : parcelas;
+    return done(() => send(res, 200, V.agendaCobrancaPage({ user, flash: flash(), parcelas: lista, hoje: hoje(), empresa: nomeEmpresa, csrfToken, q })));
   }
 
   // ---------------- recebidas (parcelas pagas)
@@ -1271,4 +1285,4 @@ function abaterDasParcelas(locId, valor) {
   return resta > 0.009 ? ` Abatido ${formatMoney(valor - resta)} (não havia parcela em aberto pro restante).` : ` Abatido ${formatMoney(valor)} das próximas parcelas.`;
 }
 
-module.exports = { handleLocacaoPro, syncModelo, SQL_LOC_ATIVA_DA_UNIDADE, normChassi };
+module.exports = { bateBusca, handleLocacaoPro, syncModelo, SQL_LOC_ATIVA_DA_UNIDADE, normChassi };

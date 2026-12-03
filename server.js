@@ -80,7 +80,7 @@ const { camposExtrasListPage, campoExtraFormPage } = require('./src/views/campos
 const { garantiaConsultaPage, garantiaFormPage, garantiaPrazosPage } = require('./src/views/garantias');
 const { catalogoPublicoPage, catalogoConfigPage } = require('./src/views/catalogo');
 const { frotaPainelPage, frotaFormPage, cobrancaPage, locacaoEditarPage } = require('./src/views/frota');
-const { handleLocacaoPro, syncModelo, SQL_LOC_ATIVA_DA_UNIDADE, normChassi } = require('./src/locacaoRoutes');
+const { handleLocacaoPro, syncModelo, SQL_LOC_ATIVA_DA_UNIDADE, normChassi, bateBusca } = require('./src/locacaoRoutes');
 // Data de hoje em Brasília (o servidor roda em UTC: depois das 21h o date('now') já é amanhã).
 const { TIPOS_OCORRENCIA } = require('./src/views/locacaoPro');
 // Gestão da locação: Configurações ou o módulo "Locação: gestão" no nível do usuário.
@@ -4523,7 +4523,7 @@ async function handler(req, res) {
       if (!gestaoLocacao(user)) return forbidden(res);
       const COLS_PARCELA = `pa.id AS id, pa.numero AS numero, pa.valor AS valor, pa.vencimento AS vencimento, pa.pago AS pago,
          pa.data_pagamento AS data_pagamento, pa.forma_pagamento AS forma_pagamento,
-         l.status AS status, l.chassi AS chassi, c.nome AS cliente_nome, f.identificacao AS modelo_nome,
+         l.id AS locacao_id, l.status AS status, l.chassi AS chassi, c.nome AS cliente_nome, c.telefone AS cliente_telefone, f.identificacao AS modelo_nome,
          (SELECT COUNT(*) FROM locacao_parcelas pp WHERE pp.locacao_id = pa.locacao_id) AS total_parcelas`;
       const pendencias = db.prepare(
         `SELECT ${COLS_PARCELA}
@@ -4543,8 +4543,13 @@ async function handler(req, res) {
          WHERE pa.pago = 1
          ORDER BY pa.data_pagamento DESC, pa.id DESC LIMIT 20`
       ).all();
-      const total = pendencias.reduce((s, p) => s + (Number(p.valor) || 0), 0);
-      return send(res, 200, cobrancaPage({ user, flash: takeFlash(session.sessionId), pendencias, pagosRecentes, total, csrfToken: session.csrfToken }));
+      // Busca de cliente (nome, telefone, chassi, modelo ou nº da locação).
+      const q = String(url.searchParams.get('q') || '').trim();
+      const casa = (p) => bateBusca(q, [p.cliente_nome, p.cliente_telefone, p.chassi, p.modelo_nome, '#' + p.locacao_id]);
+      const pendFiltradas = q ? pendencias.filter(casa) : pendencias;
+      const pagosFiltrados = q ? pagosRecentes.filter(casa) : pagosRecentes;
+      const total = pendFiltradas.reduce((s, p) => s + (Number(p.valor) || 0), 0);
+      return send(res, 200, cobrancaPage({ user, flash: takeFlash(session.sessionId), pendencias: pendFiltradas, pagosRecentes: pagosFiltrados, total, csrfToken: session.csrfToken, q }));
     }
     if (pathname === '/frota/nova' && method === 'GET') {
       if (!gestaoLocacao(user)) return forbidden(res);
@@ -4824,7 +4829,7 @@ async function handler(req, res) {
       if (!loc) return notFound(res);
       db.prepare("UPDATE locacoes SET pago=1, data_pagamento=date('now'), forma_pagamento=? WHERE id=?").run((body.forma_pagamento || '').trim() || null, m.id);
       setFlash(session.sessionId, 'success', 'Pagamento registrado.');
-      return redirect(res, body.voltar === 'cobranca' ? '/frota/cobranca' : '/frota');
+      return redirect(res, body.voltar === 'cobranca' ? '/frota/cobranca' + (body.q ? '?q=' + encodeURIComponent(body.q) : '') : '/frota');
     }
     if ((m = matchRoute('/locacoes/:id/estornar', pathname)) && method === 'POST') {
       if (!locacaoAtiva()) return notFound(res);
@@ -4833,7 +4838,7 @@ async function handler(req, res) {
       if (!loc) return notFound(res);
       db.prepare("UPDATE locacoes SET pago=0, data_pagamento=NULL, forma_pagamento=NULL WHERE id=?").run(m.id);
       setFlash(session.sessionId, 'success', 'Pagamento desfeito.');
-      return redirect(res, body.voltar === 'cobranca' ? '/frota/cobranca' : '/frota');
+      return redirect(res, body.voltar === 'cobranca' ? '/frota/cobranca' + (body.q ? '?q=' + encodeURIComponent(body.q) : '') : '/frota');
     }
     if ((m = matchRoute('/parcelas/:id/pagar', pathname)) && method === 'POST') {
       if (!locacaoAtiva()) return notFound(res);
@@ -4842,7 +4847,7 @@ async function handler(req, res) {
       if (!pc) return notFound(res);
       db.prepare("UPDATE locacao_parcelas SET pago=1, data_pagamento=date('now'), forma_pagamento=? WHERE id=?").run((body.forma_pagamento || '').trim() || null, m.id);
       setFlash(session.sessionId, 'success', 'Parcela recebida.');
-      return redirect(res, body.voltar === 'cobranca' ? '/frota/cobranca' : '/frota');
+      return redirect(res, body.voltar === 'cobranca' ? '/frota/cobranca' + (body.q ? '?q=' + encodeURIComponent(body.q) : '') : '/frota');
     }
     if ((m = matchRoute('/parcelas/:id/estornar', pathname)) && method === 'POST') {
       if (!locacaoAtiva()) return notFound(res);
@@ -4851,7 +4856,7 @@ async function handler(req, res) {
       if (!pc) return notFound(res);
       db.prepare("UPDATE locacao_parcelas SET pago=0, data_pagamento=NULL, forma_pagamento=NULL WHERE id=?").run(m.id);
       setFlash(session.sessionId, 'success', 'Pagamento da parcela desfeito.');
-      return redirect(res, body.voltar === 'cobranca' ? '/frota/cobranca' : '/frota');
+      return redirect(res, body.voltar === 'cobranca' ? '/frota/cobranca' + (body.q ? '?q=' + encodeURIComponent(body.q) : '') : '/frota');
     }
     if ((m = matchRoute('/locacoes/:id/editar', pathname)) && method === 'GET') {
       if (!locacaoAtiva()) return notFound(res);

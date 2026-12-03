@@ -999,7 +999,7 @@ function recebidasPage({ user, flash, recebidas, filtro }) {
   });
 }
 
-function agendaCobrancaPage({ user, flash, parcelas, hoje, empresa, csrfToken }) {
+function agendaCobrancaPage({ user, flash, parcelas, hoje, empresa, csrfToken, q = '' }) {
   const diff = (venc) => {
     const d = new Date(String(venc).slice(0, 10) + 'T00:00:00');
     const h = new Date(String(hoje).slice(0, 10) + 'T00:00:00');
@@ -1034,7 +1034,7 @@ function agendaCobrancaPage({ user, flash, parcelas, hoje, empresa, csrfToken })
     const waBtn = wa
       ? `<a class="btn btn-sm" style="background:#25D366;border-color:#25D366;color:#fff;" href="${wa}" target="_blank" rel="noopener">WhatsApp</a>`
       : '<span style="font-size:12px;color:#a1352a;">sem telefone</span>';
-    const receber = `<form method="POST" action="/parcelas/${p.id}/pagar" style="margin:0;display:inline-flex;gap:4px;vertical-align:middle;">${csrfInput(csrfToken)}<input type="hidden" name="voltar" value="agenda"><select name="forma_pagamento" style="width:auto;">${FORMAS_PGTO.map((f) => `<option>${f}</option>`).join('')}</select><button class="btn btn-sm btn-secondary" type="submit">Receber</button></form>`;
+    const receber = `<form method="POST" action="/parcelas/${p.id}/pagar" style="margin:0;display:inline-flex;gap:4px;vertical-align:middle;">${csrfInput(csrfToken)}<input type="hidden" name="voltar" value="agenda">${q ? `<input type="hidden" name="q" value="${esc(q)}">` : ''}<select name="forma_pagamento" style="width:auto;">${FORMAS_PGTO.map((f) => `<option>${f}</option>`).join('')}</select><button class="btn btn-sm btn-secondary" type="submit">Receber</button></form>`;
     const dia = tipo === 'vencida' ? badge(`${-p.d}d atraso`, 'vermelho') : tipo === 'hoje' ? badge('hoje', 'amarelo') : badge(`em ${p.d}d`, 'cinza');
     return `<tr><td><a class="link-btn" href="/locacoes/${p.locacao_id}">#${p.locacao_id}</a></td><td>${esc(p.cliente_nome || '—')}</td><td>${esc(p.cliente_telefone || '—')}</td><td>${esc(p.modelo || '')}</td><td>${dataBR(p.vencimento)} ${dia}</td><td style="text-align:right;">${money(p.valor)}</td><td style="white-space:nowrap;">${waBtn} ${receber}</td></tr>`;
   };
@@ -1052,7 +1052,14 @@ function agendaCobrancaPage({ user, flash, parcelas, hoje, empresa, csrfToken })
     flash,
     ativo: 'agenda-cobranca',
     header: 'Quem cobrar — clique no WhatsApp e a mensagem já abre pronta pro cliente.',
-    children: `${bloco('Vencidas', vencidas, 'vencida')}${bloco('Vence hoje', hojeArr, 'hoje')}${bloco('A vencer (próximos 7 dias)', aVencer, 'avencer')}`,
+    children: `<div class="card">
+        <form method="GET" action="/frota/agenda-cobranca" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;">
+          <input type="search" name="q" value="${esc(q)}" placeholder="🔍 Buscar cliente: nome, telefone, modelo ou nº da locação" style="flex:1;min-width:240px;" autofocus>
+          <button class="btn" type="submit">Buscar</button>
+          ${q ? '<a class="btn btn-secondary" href="/frota/agenda-cobranca">Limpar</a>' : ''}
+        </form>
+        ${q ? `<p class="muted" style="margin:8px 0 0;">Mostrando só o que bate com "<strong>${esc(q)}</strong>".</p>` : ''}
+      </div>${bloco('Vencidas', vencidas, 'vencida')}${bloco('Vence hoje', hojeArr, 'hoje')}${bloco('A vencer (próximos 7 dias)', aVencer, 'avencer')}`,
   });
 }
 

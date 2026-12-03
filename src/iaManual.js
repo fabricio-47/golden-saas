@@ -26,6 +26,7 @@ Receber parcela de locação:
 - Locação > Cobrança: escolha a forma de pagamento na linha da parcela e clique em Receber.
 - Ou na Frota / alugar, no cartão da locação: escolha a "Forma..." e clique em "Receber parcela".
 - Ou abra a locação (Detalhes) e receba na lista de parcelas. Lá também dá para anexar comprovante, editar o valor recebido e desfazer (estornar).
+Achar um cliente: em Cobrança e em Agenda de cobrança tem o campo "Buscar cliente" (nome sem precisar de acento, telefone, chassi ou nº da locação).
 Todo recebimento precisa de caixa aberto do operador (Financeiro > Abrir/fechar caixa); dinheiro vai para o caixa em espécie.
 A 1ª parcela vence no dia da locação.
 

@@ -689,7 +689,8 @@ function frotaFormPage({ user, flash, moto, csrfToken }) {
   });
 }
 
-function cobrancaPage({ user, flash, pendencias, pagosRecentes, total, csrfToken }) {
+function cobrancaPage({ user, flash, pendencias, pagosRecentes, total, csrfToken, q = '' }) {
+  const qInput = q ? `<input type="hidden" name="q" value="${escapeHtml(q)}">` : '';
   pendencias = pendencias || [];
   pagosRecentes = pagosRecentes || [];
   const vencidas = pendencias.filter((p) => {
@@ -718,7 +719,7 @@ function cobrancaPage({ user, flash, pendencias, pagosRecentes, total, csrfToken
           </div>
           <form method="POST" action="/parcelas/${p.id}/pagar" style="margin:0;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
-            <input type="hidden" name="voltar" value="cobranca">
+            <input type="hidden" name="voltar" value="cobranca">${qInput}
             <select name="forma_pagamento" style="width:auto;" required>
               <option value="" disabled selected>Forma...</option>
               <option value="Dinheiro">Dinheiro</option>
@@ -746,7 +747,7 @@ function cobrancaPage({ user, flash, pendencias, pagosRecentes, total, csrfToken
           </div>
           <form method="POST" action="/parcelas/${p.id}/estornar" onsubmit="return confirm('Desfazer o pagamento desta parcela?');" style="margin:0;">
             <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">
-            <input type="hidden" name="voltar" value="cobranca">
+            <input type="hidden" name="voltar" value="cobranca">${qInput}
             <button class="btn btn-sm btn-secondary" type="submit">Desfazer</button>
           </form>
         </div>
@@ -766,14 +767,22 @@ function cobrancaPage({ user, flash, pendencias, pagosRecentes, total, csrfToken
         </div>
         <a class="btn btn-secondary" href="/frota">‹ Voltar pra frota</a>
       </div>
+      <div class="card">
+        <form method="GET" action="/frota/cobranca" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0;">
+          <input type="search" name="q" value="${escapeHtml(q)}" placeholder="🔍 Buscar cliente: nome, telefone, chassi ou nº da locação" style="flex:1;min-width:240px;" autofocus>
+          <button class="btn" type="submit">Buscar</button>
+          ${q ? '<a class="btn btn-secondary" href="/frota/cobranca">Limpar</a>' : ''}
+        </form>
+        ${q ? `<p class="muted" style="margin:8px 0 0;">Mostrando só o que bate com "<strong>${escapeHtml(q)}</strong>": ${pendencias.length} parcela(s) pendente(s).</p>` : ''}
+      </div>
       <div class="stat-grid">
-        <div class="stat-card"><div class="num" style="${total ? 'color:#8a6d00;' : ''}">${formatMoney(total)}</div><div class="label">Total a receber</div></div>
+        <div class="stat-card"><div class="num" style="${total ? 'color:#8a6d00;' : ''}">${formatMoney(total)}</div><div class="label">${q ? 'A receber deste cliente' : 'Total a receber'}</div></div>
         <div class="stat-card"><div class="num">${pendencias.length}</div><div class="label">Parcelas pendentes</div></div>
         <div class="stat-card"><div class="num" style="${vencidas ? 'color:#a1352a;' : ''}">${vencidas}</div><div class="label">Vencidas</div></div>
       </div>
       <div class="card">
         <h2 style="margin:0 0 4px;">Pendentes</h2>
-        ${pendencias.length ? pendencias.map(linhaPend).join('') : '<div class="empty">Nenhuma cobrança pendente. Tudo pago ✅</div>'}
+        ${pendencias.length ? pendencias.map(linhaPend).join('') : (q ? '<div class="empty">Nenhuma parcela pendente para essa busca.</div>' : '<div class="empty">Nenhuma cobrança pendente. Tudo pago ✅</div>')}
       </div>
       ${pagosRecentes.length ? `
       <div class="card" style="margin-top:14px;">
