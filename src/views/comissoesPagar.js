@@ -3,6 +3,7 @@
 const { layout } = require('./layout');
 const { escapeHtml, formatMoney, formatDateOnly, formatDate } = require('../utils');
 
+const FORMA_TXT = { pix: 'Pix', dinheiro: 'Dinheiro', transferencia: 'Transferência' };
 const pctTxt = (p) => (p === 'tabela' ? 'tabela' : p ? String(p).replace('.', ',') + '%' : '—');
 
 // Lista curta dos clientes que geraram a comissão, embaixo do nome do vendedor.
@@ -31,9 +32,11 @@ function situacao(c, pagamentosCom) {
 
 // Bloco "Comissões no período" — usado em Relatórios e em Financeiro → Comissões a pagar.
 // `volta` diz para qual tela o "Paguei"/"Cancelar" devolve.
-function comissoesCard({ comissoes = { lista: [], locSemVendedor: 0 }, pagamentosCom = [], de, ate, csrfToken = '', volta = '/relatorios', titulo = 'Comissões no período' }) {
+// Sem `loja` (ex.: Relatórios) o card só mostra; pagar/cancelar é em Financeiro → Comissões a pagar, loja por loja.
+function comissoesCard({ comissoes = { lista: [], locSemVendedor: 0 }, pagamentosCom = [], de, ate, csrfToken = '', volta = '/relatorios', titulo = 'Comissões no período', loja = null }) {
   const comLista = (comissoes && comissoes.lista) || [];
   const voltaInput = `<input type="hidden" name="volta" value="${escapeHtml(volta)}">`;
+  const podePagar = !!loja;
   const comRows = comLista
     .map((c) => {
       const det = c.itens
@@ -43,10 +46,13 @@ function comissoesCard({ comissoes = { lista: [], locSemVendedor: 0 }, pagamento
       let acao = '';
       if (sit === 'confirmado') acao = '<span class="badge badge-ok">Pago e confirmado</span>';
       else if (sit === 'aguardando') acao = '<span class="badge badge-orcamento">Pago · aguardando confirmação</span>';
+      else if (sit === 'apagar' && !podePagar) acao = '<a class="link-btn" href="/comissoes">Pagar em Comissões a pagar</a>';
       else if (sit === 'apagar') {
-        acao = `<form method="POST" action="/comissoes/pagar" style="margin:0;" onsubmit="return confirm('Registrar pagamento de ${formatMoney(c.total)} para ${escapeHtml(c.nome).replace(/'/g, '')}? Vai entrar em Contas a Pagar como pago e ele vai receber o aviso para confirmar com a senha.');">
+        acao = `<form method="POST" action="/comissoes/pagar" style="margin:0;display:flex;gap:6px;justify-content:flex-end;align-items:center;" onsubmit="return confirm('Registrar pagamento de ${formatMoney(c.total)} para ${escapeHtml(c.nome).replace(/'/g, '')} em ' + this.forma_pagamento.options[this.forma_pagamento.selectedIndex].text + '? Entra em Contas a Pagar desta loja como pago (dinheiro sai do seu caixa como sangria) e ele recebe o aviso para confirmar com a senha.');">
           <input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}"><input type="hidden" name="vendedor_id" value="${c.id}">
+          <input type="hidden" name="loja_id" value="${loja.id}">
           <input type="hidden" name="de" value="${escapeHtml(de)}"><input type="hidden" name="ate" value="${escapeHtml(ate)}">${voltaInput}
+          <select name="forma_pagamento" required style="width:auto;"><option value="">Forma…</option><option value="pix">Pix</option><option value="dinheiro">Dinheiro (sai do caixa)</option><option value="transferencia">Transferência</option></select>
           <button class="btn btn-sm" type="submit">💰 Paguei</button></form>`;
       }
       return `
@@ -77,14 +83,14 @@ function comissoesCard({ comissoes = { lista: [], locSemVendedor: 0 }, pagamento
             : '<p class="muted">Nenhuma comissão no período.</p>'
         }
         ${(pagamentosCom || []).length ? `<h3 style="margin:18px 0 6px;">Pagamentos de comissão que cobrem este período</h3>
-          <table><thead><tr><th>Vendedor</th><th>Período</th><th style="text-align:right;">Valor</th><th>Pago em</th><th>Pago por</th><th>Situação</th><th></th></tr></thead><tbody>${pagamentosCom.map((p) => `<tr><td>${escapeHtml(p.vendedor_nome)}</td><td>${escapeHtml(formatDateOnly(p.periodo_de))} a ${escapeHtml(formatDateOnly(p.periodo_ate))}</td><td style="text-align:right;">${formatMoney(p.valor)}</td><td>${escapeHtml(formatDate(p.pago_em))}</td><td>${escapeHtml(p.pago_por_nome || '')}</td><td>${p.status === 'confirmado' ? `<span class="badge badge-ok">Confirmado ${escapeHtml(formatDate(p.confirmado_em))}</span>` : '<span class="badge badge-orcamento">Aguardando o vendedor</span>'}</td><td>${p.status === 'aguardando' ? `<form method="POST" action="/comissoes/${p.id}/cancelar" style="margin:0;" onsubmit="return confirm('Cancelar este pagamento de comissão? O lançamento em Contas a Pagar também sai.');"><input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">${voltaInput}<button class="btn btn-secondary btn-sm" type="submit">Cancelar</button></form>` : ''}</td></tr>`).join('')}</tbody></table>
+          <table><thead><tr><th>Vendedor</th><th>Período</th><th style="text-align:right;">Valor</th><th>Forma</th><th>Pago em</th><th>Pago por</th><th>Situação</th><th></th></tr></thead><tbody>${pagamentosCom.map((p) => `<tr><td>${escapeHtml(p.vendedor_nome)}</td><td>${escapeHtml(formatDateOnly(p.periodo_de))} a ${escapeHtml(formatDateOnly(p.periodo_ate))}</td><td style="text-align:right;">${formatMoney(p.valor)}</td><td>${escapeHtml(FORMA_TXT[p.forma_pagamento] || '—')}</td><td>${escapeHtml(formatDate(p.pago_em))}</td><td>${escapeHtml(p.pago_por_nome || '')}</td><td>${p.status === 'confirmado' ? `<span class="badge badge-ok">Confirmado ${escapeHtml(formatDate(p.confirmado_em))}</span>` : '<span class="badge badge-orcamento">Aguardando o vendedor</span>'}</td><td>${p.status === 'aguardando' && podePagar ? `<form method="POST" action="/comissoes/${p.id}/cancelar" style="margin:0;" onsubmit="return confirm('Cancelar este pagamento de comissão? O lançamento em Contas a Pagar também sai e, se foi em dinheiro com o caixa ainda aberto, a sangria é desfeita.');"><input type="hidden" name="csrf" value="${escapeHtml(csrfToken)}">${voltaInput}<button class="btn btn-secondary btn-sm" type="submit">Cancelar</button></form>` : ''}</td></tr>`).join('')}</tbody></table>
           <p class="muted" style="margin:6px 0 0;">O valor pago fica gravado com o cálculo do momento. Se uma venda mudar depois, cancele (enquanto não confirmado) e pague de novo.</p>` : ''}
         ${comissoes && comissoes.locSemVendedor ? `<p class="muted" style="margin:10px 0 0;">⚠ ${comissoes.locSemVendedor} locação(ões) no período sem vendedor — não entram na comissão. Defina o vendedor em Locação → Editar.</p>` : ''}
       </div>`;
 }
 
 // Financeiro → Comissões a pagar.
-function comissoesPagarPage({ user, flash, de, ate, comissoes, pagamentosCom = [], csrfToken = '' }) {
+function comissoesPagarPage({ user, flash, de, ate, comissoes, pagamentosCom = [], csrfToken = '', loja = null, lojas = [] }) {
   const lista = (comissoes && comissoes.lista) || [];
   let aPagar = 0; let qtdAPagar = 0; let aguardando = 0; let confirmado = 0;
   for (const c of lista) {
@@ -111,7 +117,7 @@ function comissoesPagarPage({ user, flash, de, ate, comissoes, pagamentosCom = [
       <div class="page-header">
         <div>
           <h1>Comissões a pagar</h1>
-          <p class="subtitle">Quanto cada vendedor tem a receber no período, o que já foi pago e o que falta</p>
+          <p class="subtitle">${loja && loja.nome ? `<strong>${escapeHtml(loja.nome)}</strong> · ` : ''}Quanto cada vendedor tem a receber no período, o que já foi pago e o que falta. Cada loja paga as suas comissões, separada das outras.</p>
         </div>
       </div>
 
@@ -125,6 +131,10 @@ function comissoesPagarPage({ user, flash, de, ate, comissoes, pagamentosCom = [
             <label for="ate">Até</label>
             <input type="date" id="ate" name="ate" value="${escapeHtml(ate)}">
           </div>
+          ${lojas.length > 1 ? `<div class="field">
+            <label for="loja">Loja</label>
+            <select id="loja" name="loja">${lojas.map((l) => `<option value="${l.id}"${loja && String(loja.id) === String(l.id) ? ' selected' : ''}>${escapeHtml(l.nome)}</option>`).join('')}</select>
+          </div>` : ''}
           <div class="field">
             <button class="btn" type="submit">Ver período</button>
           </div>
@@ -137,7 +147,7 @@ function comissoesPagarPage({ user, flash, de, ate, comissoes, pagamentosCom = [
         ${tile('Pago e confirmado', confirmado, 'recebimento confirmado pelo vendedor', '#1f6b3a')}
       </div>
 
-      ${comissoesCard({ comissoes, pagamentosCom, de, ate, csrfToken, volta: '/comissoes', titulo: 'Por vendedor' })}
+      ${loja ? comissoesCard({ comissoes, pagamentosCom, de, ate, csrfToken, volta: '/comissoes', titulo: 'Por vendedor', loja }) : '<div class="card"><p class="muted">Nenhuma loja ativa cadastrada.</p></div>'}
     `,
   });
 }

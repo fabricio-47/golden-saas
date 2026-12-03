@@ -443,6 +443,16 @@ db.exec(`
 `);
 // Lançamento em Contas a Pagar criado junto com o pagamento da comissão.
 ensureColumn('comissao_pagamentos', 'conta_pagar_id', 'INTEGER');
+// Cada loja paga a comissão dos seus vendedores, de forma independente.
+ensureColumn('comissao_pagamentos', 'loja_id', 'INTEGER');
+ensureColumn('comissao_pagamentos', 'forma_pagamento', 'TEXT');
+// Pagamento em dinheiro sai do caixa da loja como sangria.
+ensureColumn('comissao_pagamentos', 'caixa_movimento_id', 'INTEGER');
+// Pagamentos antigos (sem loja): ficam na loja do vendedor, ou na loja principal.
+db.exec(`
+  UPDATE comissao_pagamentos SET loja_id = (SELECT u.loja_id FROM users u WHERE u.id = comissao_pagamentos.vendedor_id) WHERE loja_id IS NULL;
+  UPDATE comissao_pagamentos SET loja_id = (SELECT MIN(id) FROM lojas) WHERE loja_id IS NULL;
+`);
 ensureColumn('pecas', 'loja_id', 'INTEGER');
 ensureColumn('pecas', 'fornecedor_id', 'INTEGER');
 ensureColumn('contas_receber', 'venda_id', 'INTEGER');

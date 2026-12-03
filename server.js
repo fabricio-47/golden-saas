@@ -1165,12 +1165,14 @@ function relatorioPeriodo(url) {
 //  - seguro: itens com "SEGURO" no nome (ex.: Adesão Seguro Transite) nessas vendas;
 //  - locação: parcela nº 1 das locações que o vendedor fechou (saída no período),
 //    só se essa parcela já estiver paga.
-function calcularComissoes(user, de, ate, { todasLojas = false } = {}) {
+// lojaId: só o que é daquela loja (vendas da loja; locações de vendedor da loja).
+function calcularComissoes(user, de, ate, { todasLojas = false, lojaId = null } = {}) {
   const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
   const pct = (v) => (v != null && v !== '' ? Number(v) || 0 : 0);
   const faixas = db.prepare('SELECT valor_minimo, comissao FROM comissao_faixas ORDER BY valor_minimo DESC').all();
   // Tabela: vale a maior faixa cujo mínimo o preço da moto alcança; abaixo da menor faixa = 0.
   const comissaoPorFaixa = (preco) => { const f = faixas.find((x) => (Number(preco) || 0) >= x.valor_minimo); return f ? f.comissao : 0; };
+  const lojaPrincipalId = lojaId ? (db.prepare('SELECT MIN(id) AS id FROM lojas').get() || {}).id : null;
   const vendedores = new Map();
   const get = (u) => {
     if (!vendedores.has(u.id)) {
@@ -1193,7 +1195,7 @@ function calcularComissoes(user, de, ate, { todasLojas = false } = {}) {
      WHERE v.status = 'concluida' AND v.finalizada_at IS NOT NULL
        AND date(v.finalizada_at, '-3 hours') BETWEEN ? AND ?
      ORDER BY v.finalizada_at ASC, vi.id ASC`
-  ).all(de, ate).filter((i) => todasLojas || canSeeLoja(user, i.loja_id));
+  ).all(de, ate).filter((i) => (lojaId ? String(i.loja_id) === String(lojaId) : (todasLojas || canSeeLoja(user, i.loja_id))));
   for (const it of itens) {
     const cat = String(it.peca_categoria || '').toLowerCase();
     const nome = String(it.nome_peca || '').toUpperCase();
@@ -1215,7 +1217,7 @@ function calcularComissoes(user, de, ate, { todasLojas = false } = {}) {
   }
   const locs = db.prepare(
     `SELECT l.id, l.data_saida, c.nome AS cliente_nome, f.identificacao AS modelo, pc.valor AS parcela_valor, pc.pago AS parcela_paga,
-            u.id AS u_id, u.name AS u_name, u.comissao_moto_pct, u.comissao_moto_modo, u.comissao_locacao_pct, u.comissao_seguro_pct
+            u.loja_id AS u_loja_id, u.id AS u_id, u.name AS u_name, u.comissao_moto_pct, u.comissao_moto_modo, u.comissao_locacao_pct, u.comissao_seguro_pct
      FROM locacoes l
      JOIN users u ON u.id = l.vendedor_id
      LEFT JOIN clientes c ON c.id = l.cliente_id
@@ -1225,6 +1227,8 @@ function calcularComissoes(user, de, ate, { todasLojas = false } = {}) {
      ORDER BY l.data_saida ASC, l.id ASC`
   ).all(de, ate);
   for (const l of locs) {
+    // Locação não tem loja própria: vale a loja do vendedor (vendedor sem loja = loja principal).
+    if (lojaId && String(l.u_loja_id || lojaPrincipalId) !== String(lojaId)) continue;
     const vd = get({ id: l.u_id, name: l.u_name, comissao_moto_pct: l.comissao_moto_pct, comissao_moto_modo: l.comissao_moto_modo, comissao_locacao_pct: l.comissao_locacao_pct, comissao_seguro_pct: l.comissao_seguro_pct });
     const base = r2(l.parcela_valor);
     const paga = !!l.parcela_paga;
@@ -1245,8 +1249,8 @@ function calcularComissoes(user, de, ate, { todasLojas = false } = {}) {
 
 // Comissão de UM vendedor no período (todas as lojas) — usada para pagar e
 // para a tela "Minhas comissões" (o vendedor só enxerga a própria).
-function comissaoDoVendedor(vendedorId, de, ate) {
-  const r = calcularComissoes(null, de, ate, { todasLojas: true });
+function comissaoDoVendedor(vendedorId, de, ate, lojaId = null) {
+  const r = calcularComissoes(null, de, ate, { todasLojas: true, lojaId });
   return r.lista.find((c) => c.id === vendedorId) || null;
 }
 function pagamentosComissao(where, params) {
@@ -1255,6 +1259,18 @@ function pagamentosComissao(where, params) {
      FROM comissao_pagamentos cp JOIN users u ON u.id = cp.vendedor_id LEFT JOIN users p ON p.id = cp.pago_por
      WHERE ${where} ORDER BY cp.pago_em DESC, cp.id DESC`
   ).all(...params);
+}
+// Loja da tela de comissões: quem é de uma loja só enxerga a própria (mesmo com
+// "ver outras lojas"); quem enxerga todas escolhe uma loja por vez.
+const FORMAS_COMISSAO = { pix: 'Pix', dinheiro: 'Dinheiro', transferencia: 'Transferência' };
+function lojaDaComissao(user, lojaPedida) {
+  const lojas = db.prepare('SELECT id, nome FROM lojas WHERE ativo = 1 ORDER BY nome ASC').all();
+  if (!canSeeAllLojas(user)) {
+    const propria = lojas.find((l) => String(l.id) === String(user.loja_id)) || (user.loja_id ? { id: user.loja_id, nome: '' } : null);
+    return { loja: propria, lojas: propria ? [propria] : [] };
+  }
+  const loja = lojas.find((l) => String(l.id) === String(lojaPedida)) || lojas[0] || null;
+  return { loja, lojas };
 }
 // Limite de tentativas de senha na confirmação (por usuário, em memória).
 const tentativasConfirmacao = new Map();
@@ -2951,21 +2967,38 @@ async function handler(req, res) {
       const vendId = toIntOrNull(body.vendedor_id);
       const de = /^\d{4}-\d{2}-\d{2}$/.test(body.de || '') ? body.de : null;
       const ate = /^\d{4}-\d{2}-\d{2}$/.test(body.ate || '') ? body.ate : null;
-      const volta = `${body.volta === '/comissoes' ? '/comissoes' : '/relatorios'}?de=${encodeURIComponent(body.de || '')}&ate=${encodeURIComponent(body.ate || '')}`;
+      const { loja } = lojaDaComissao(user, toIntOrNull(body.loja_id));
+      const volta = `/comissoes?de=${encodeURIComponent(body.de || '')}&ate=${encodeURIComponent(body.ate || '')}${loja ? '&loja=' + loja.id : ''}`;
+      if (!loja || String(loja.id) !== String(toIntOrNull(body.loja_id))) { setFlash(session.sessionId, 'error', 'Loja inválida para este pagamento.'); return redirect(res, volta); }
       if (!vendId || !de || !ate || de > ate) { setFlash(session.sessionId, 'error', 'Período ou vendedor inválido.'); return redirect(res, volta); }
-      const dup = db.prepare("SELECT id FROM comissao_pagamentos WHERE vendedor_id = ? AND status <> 'cancelado' AND periodo_de <= ? AND periodo_ate >= ?").get(vendId, ate, de);
-      if (dup) { setFlash(session.sessionId, 'error', 'Já existe pagamento de comissão desse vendedor que cobre parte desse período. Cancele o anterior se precisar refazer.'); return redirect(res, volta); }
-      const c = comissaoDoVendedor(vendId, de, ate);
-      if (!c || c.total <= 0) { setFlash(session.sessionId, 'error', 'Esse vendedor não tem comissão a receber no período.'); return redirect(res, volta); }
+      const forma = FORMAS_COMISSAO[body.forma_pagamento] ? body.forma_pagamento : null;
+      if (!forma) { setFlash(session.sessionId, 'error', 'Escolha a forma de pagamento da comissão.'); return redirect(res, volta); }
+      const dup = db.prepare("SELECT id FROM comissao_pagamentos WHERE vendedor_id = ? AND COALESCE(loja_id, 0) = ? AND status <> 'cancelado' AND periodo_de <= ? AND periodo_ate >= ?").get(vendId, loja.id, ate, de);
+      if (dup) { setFlash(session.sessionId, 'error', 'Já existe pagamento de comissão desse vendedor nesta loja que cobre parte desse período. Cancele o anterior se precisar refazer.'); return redirect(res, volta); }
+      const c = comissaoDoVendedor(vendId, de, ate, loja.id);
+      if (!c || c.total <= 0) { setFlash(session.sessionId, 'error', 'Esse vendedor não tem comissão a receber nesta loja no período.'); return redirect(res, volta); }
+      // Dinheiro sai do caixa: precisa ser o caixa aberto de quem está pagando, nesta loja.
+      const sx = forma === 'dinheiro' ? sessaoCaixaAberta(user.id, loja.id) : null;
+      if (forma === 'dinheiro' && !sx) { setFlash(session.sessionId, 'error', 'Para pagar em dinheiro, abra o seu caixa nesta loja (Financeiro → Abrir/fechar caixa). Ou escolha Pix/Transferência.'); return redirect(res, volta); }
       const detalhe = JSON.stringify({ baseMoto: c.baseMoto, modoMoto: c.modoMoto, pctMoto: c.pctMoto, cMoto: c.cMoto, baseLoc: c.baseLoc, pctLoc: c.pctLoc, cLoc: c.cLoc, baseSeg: c.baseSeg, pctSeg: c.pctSeg, cSeg: c.cSeg, itens: c.itens });
-      // Lança também em Contas a Pagar (já como pago), para o financeiro bater com a comissão.
       const fmtD = (d) => d.split('-').reverse().join('/');
-      const contaCom = db.prepare(
-        "INSERT INTO contas_pagar (descricao, valor, vencimento, status, forma_pagamento, loja_id, fornecedor_id, observacoes, pago_em) VALUES (?, ?, ?, 'pago', '', NULL, NULL, ?, datetime('now'))"
-      ).run(`COMISSÃO ${String(c.nome || '').toUpperCase()} (${fmtD(de)} a ${fmtD(ate)})`, c.total, ate, 'Lançado automaticamente por Financeiro → Comissões a pagar.');
-      db.prepare('INSERT INTO comissao_pagamentos (vendedor_id, periodo_de, periodo_ate, valor, detalhe, observacoes, pago_por, conta_pagar_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(vendId, de, ate, c.total, detalhe, (body.observacoes || '').trim() || null, user.id, contaCom.lastInsertRowid);
-      setFlash(session.sessionId, 'success', `Pagamento de ${formatMoney(c.total)} registrado para ${c.nome} e lançado em Contas a Pagar. Aguardando ele confirmar o recebimento com a senha.`);
+      const descricao = `COMISSÃO ${String(c.nome || '').toUpperCase()} (${fmtD(de)} a ${fmtD(ate)})`;
+      db.exec('BEGIN');
+      try {
+        // Lança em Contas a Pagar (já como pago), na loja e com a forma de pagamento.
+        const contaCom = db.prepare(
+          "INSERT INTO contas_pagar (descricao, valor, vencimento, status, forma_pagamento, loja_id, fornecedor_id, observacoes, pago_em) VALUES (?, ?, date('now', '-3 hours'), 'pago', ?, ?, NULL, ?, datetime('now'))"
+        ).run(descricao, c.total, FORMAS_COMISSAO[forma], loja.id, 'Lançado automaticamente por Financeiro → Comissões a pagar.');
+        let movId = null;
+        if (sx) {
+          movId = db.prepare('INSERT INTO caixa_movimentos (tipo, valor, descricao, usuario_id, sessao_id, loja_id, forma) VALUES (?, ?, ?, ?, ?, ?, ?)')
+            .run('sangria', c.total, descricao, user.id, sx.id, loja.id, 'dinheiro').lastInsertRowid;
+        }
+        db.prepare('INSERT INTO comissao_pagamentos (vendedor_id, periodo_de, periodo_ate, valor, detalhe, observacoes, pago_por, conta_pagar_id, loja_id, forma_pagamento, caixa_movimento_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+          .run(vendId, de, ate, c.total, detalhe, (body.observacoes || '').trim() || null, user.id, contaCom.lastInsertRowid, loja.id, forma, movId);
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      setFlash(session.sessionId, 'success', `Pagamento de ${formatMoney(c.total)} (${FORMAS_COMISSAO[forma]}) registrado para ${c.nome} e lançado em Contas a Pagar como pago${sx ? ', com sangria no seu caixa' : ''}. Aguardando ele confirmar com a senha.`);
       return redirect(res, volta);
     }
 
@@ -2973,11 +3006,20 @@ async function handler(req, res) {
       if (!hasManagementAccess(user)) return forbidden(res);
       const pg = db.prepare('SELECT * FROM comissao_pagamentos WHERE id = ?').get(m.id);
       if (!pg) return notFound(res);
-      const volta = `${body.volta === '/comissoes' ? '/comissoes' : '/relatorios'}?de=${encodeURIComponent(pg.periodo_de)}&ate=${encodeURIComponent(pg.periodo_ate)}`;
+      const { loja: lojaPerm } = lojaDaComissao(user, pg.loja_id);
+      if (pg.loja_id && (!lojaPerm || String(lojaPerm.id) !== String(pg.loja_id))) return forbidden(res);
+      const volta = `/comissoes?de=${encodeURIComponent(pg.periodo_de)}&ate=${encodeURIComponent(pg.periodo_ate)}${pg.loja_id ? '&loja=' + pg.loja_id : ''}`;
       if (pg.status !== 'aguardando') { setFlash(session.sessionId, 'error', 'Só dá para cancelar pagamento que ainda não foi confirmado pelo vendedor.'); return redirect(res, volta); }
       db.prepare("UPDATE comissao_pagamentos SET status = 'cancelado', cancelado_em = datetime('now') WHERE id = ?").run(m.id);
       if (pg.conta_pagar_id) db.prepare('DELETE FROM contas_pagar WHERE id = ?').run(pg.conta_pagar_id);
-      setFlash(session.sessionId, 'success', 'Pagamento de comissão cancelado (e retirado de Contas a Pagar).');
+      // Se saiu do caixa em dinheiro e o caixa ainda está aberto, desfaz a sangria; se já fechou, avisa.
+      let avisoCaixa = '';
+      if (pg.caixa_movimento_id) {
+        const mov = db.prepare('SELECT cm.id, s.status FROM caixa_movimentos cm LEFT JOIN caixa_sessoes s ON s.id = cm.sessao_id WHERE cm.id = ?').get(pg.caixa_movimento_id);
+        if (mov && mov.status === 'aberto') db.prepare('DELETE FROM caixa_movimentos WHERE id = ?').run(mov.id);
+        else if (mov) avisoCaixa = ' O caixa daquela sangria já foi fechado: devolva o dinheiro com um suprimento.';
+      }
+      setFlash(session.sessionId, 'success', 'Pagamento de comissão cancelado (e retirado de Contas a Pagar).' + avisoCaixa);
       return redirect(res, volta);
     }
 
@@ -2985,9 +3027,10 @@ async function handler(req, res) {
     if (pathname === '/comissoes' && method === 'GET') {
       if (!hasManagementAccess(user)) return forbidden(res);
       const { de, ate } = relatorioPeriodo(url);
-      const comissoes = calcularComissoes(user, de, ate, { todasLojas: true });
-      const pagamentosCom = pagamentosComissao("cp.status <> 'cancelado' AND cp.periodo_de <= ? AND cp.periodo_ate >= ?", [ate, de]);
-      return send(res, 200, comissoesPagarPage({ user, flash: takeFlash(session.sessionId), de, ate, comissoes, pagamentosCom, csrfToken: session.csrfToken }));
+      const { loja, lojas } = lojaDaComissao(user, toIntOrNull(url.searchParams.get('loja')));
+      const comissoes = loja ? calcularComissoes(user, de, ate, { lojaId: loja.id }) : { lista: [], locSemVendedor: 0 };
+      const pagamentosCom = loja ? pagamentosComissao("cp.status <> 'cancelado' AND cp.periodo_de <= ? AND cp.periodo_ate >= ? AND COALESCE(cp.loja_id, 0) = ?", [ate, de, loja.id]) : [];
+      return send(res, 200, comissoesPagarPage({ user, flash: takeFlash(session.sessionId), de, ate, comissoes, pagamentosCom, csrfToken: session.csrfToken, loja, lojas }));
     }
 
     if (pathname === '/comissoes/pendentes.json' && method === 'GET') {
@@ -3078,8 +3121,12 @@ async function handler(req, res) {
          WHERE date(l.data_saida) BETWEEN ? AND ? ORDER BY l.data_saida ASC, l.id ASC`
       ).all(de, ate);
       const locacoesRelTotal = locacoesRel.reduce((s, l) => s + (Number(l.valor_combinado) || 0), 0);
-      const comissoes = calcularComissoes(user, de, ate);
-      const pagamentosCom = pagamentosComissao("cp.status <> 'cancelado' AND cp.periodo_de <= ? AND cp.periodo_ate >= ?", [ate, de]);
+      // Quem é de uma loja só vê as comissões da própria loja.
+      const lojaRel = canSeeAllLojas(user) ? null : user.loja_id;
+      const comissoes = calcularComissoes(user, de, ate, lojaRel ? { lojaId: lojaRel } : {});
+      const pagamentosCom = lojaRel
+        ? pagamentosComissao("cp.status <> 'cancelado' AND cp.periodo_de <= ? AND cp.periodo_ate >= ? AND cp.loja_id = ?", [ate, de, lojaRel])
+        : pagamentosComissao("cp.status <> 'cancelado' AND cp.periodo_de <= ? AND cp.periodo_ate >= ?", [ate, de]);
       return send(res, 200, relatoriosPage({
         user,
         flash: takeFlash(session.sessionId),
