@@ -929,10 +929,22 @@ function matchRoute(pattern, pathname) {
   return params;
 }
 
+// Próximo número sequencial (OS-0001, VD-0001, ORC-0001...).
+// Usa o MAIOR número já usado + 1, e não COUNT(*) + 1: se algum registro for
+// apagado, COUNT + 1 repete um número existente e o INSERT quebra com
+// "UNIQUE constraint failed". Também pula números ocupados por segurança.
+function proximoNumeroSequencial(tabela, prefixo) {
+  const row = db
+    .prepare(`SELECT MAX(CAST(SUBSTR(numero, ?) AS INTEGER)) AS m FROM ${tabela} WHERE numero LIKE ?`)
+    .get(prefixo.length + 1, prefixo + '%');
+  let n = (row && row.m ? row.m : 0) + 1;
+  const existe = db.prepare(`SELECT 1 FROM ${tabela} WHERE numero = ?`);
+  while (existe.get(prefixo + String(n).padStart(4, '0'))) n++;
+  return prefixo + String(n).padStart(4, '0');
+}
+
 function nextOSNumber() {
-  const row = db.prepare('SELECT COUNT(*) as c FROM ordens_servico').get();
-  const n = row.c + 1;
-  return 'OS-' + String(n).padStart(4, '0');
+  return proximoNumeroSequencial('ordens_servico', 'OS-');
 }
 
 function parseChecklistFromBody(body) {
@@ -1140,8 +1152,7 @@ function gerarContasReceberDaVenda(venda, user) {
 }
 
 function nextOrcamentoNumber() {
-  const row = db.prepare('SELECT COUNT(*) as c FROM orcamentos').get();
-  return 'ORC-' + String(row.c + 1).padStart(4, '0');
+  return proximoNumeroSequencial('orcamentos', 'ORC-');
 }
 
 function recomputeOrcamentoTotal(orcamentoId) {
@@ -1334,9 +1345,7 @@ function sendCsv(res, filename, headers, rows) {
 }
 
 function nextVendaNumber() {
-  const row = db.prepare('SELECT COUNT(*) as c FROM vendas').get();
-  const n = row.c + 1;
-  return 'VD-' + String(n).padStart(4, '0');
+  return proximoNumeroSequencial('vendas', 'VD-');
 }
 
 function replaceBicicletaMedia(bicicletaId, tipo, file) {
