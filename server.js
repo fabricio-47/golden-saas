@@ -4546,10 +4546,23 @@ async function handler(req, res) {
       // Busca de cliente (nome, telefone, chassi, modelo ou nº da locação).
       const q = String(url.searchParams.get('q') || '').trim();
       const casa = (p) => bateBusca(q, [p.cliente_nome, p.cliente_telefone, p.chassi, p.modelo_nome, '#' + p.locacao_id]);
-      const pendFiltradas = q ? pendencias.filter(casa) : pendencias;
+      // Padrão: só o que é para cobrar agora (vencidas + próximos 7 dias). "Ver todas" mostra a
+      // carteira inteira (parcelas futuras até o fim dos contratos). Buscando cliente, mostra tudo dele.
+      const verTodas = url.searchParams.get('ver') === 'todas';
+      const hojeSP = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+      const limite = new Date(Date.parse(hojeSP + 'T12:00:00Z') + 7 * 86400000).toISOString().slice(0, 10);
+      const carteira = pendencias.reduce((s, p) => s + (Number(p.valor) || 0), 0);
+      const vencidasArr = pendencias.filter((p) => p.vencimento && p.vencimento < hojeSP);
+      const resumo = {
+        carteira, qtdCarteira: pendencias.length,
+        vencido: vencidasArr.reduce((s, p) => s + (Number(p.valor) || 0), 0), qtdVencidas: vencidasArr.length,
+        proximos: pendencias.filter((p) => p.vencimento && p.vencimento >= hojeSP && p.vencimento <= limite).reduce((s, p) => s + (Number(p.valor) || 0), 0),
+      };
+      let pendFiltradas = q ? pendencias.filter(casa) : pendencias;
+      if (!q && !verTodas) pendFiltradas = pendFiltradas.filter((p) => !p.vencimento || p.vencimento <= limite);
       const pagosFiltrados = q ? pagosRecentes.filter(casa) : pagosRecentes;
       const total = pendFiltradas.reduce((s, p) => s + (Number(p.valor) || 0), 0);
-      return send(res, 200, cobrancaPage({ user, flash: takeFlash(session.sessionId), pendencias: pendFiltradas, pagosRecentes: pagosFiltrados, total, csrfToken: session.csrfToken, q }));
+      return send(res, 200, cobrancaPage({ user, flash: takeFlash(session.sessionId), pendencias: pendFiltradas, pagosRecentes: pagosFiltrados, total, csrfToken: session.csrfToken, q, verTodas, resumo, limite }));
     }
     if (pathname === '/frota/nova' && method === 'GET') {
       if (!gestaoLocacao(user)) return forbidden(res);

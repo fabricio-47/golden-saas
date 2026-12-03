@@ -689,7 +689,7 @@ function frotaFormPage({ user, flash, moto, csrfToken }) {
   });
 }
 
-function cobrancaPage({ user, flash, pendencias, pagosRecentes, total, csrfToken, q = '' }) {
+function cobrancaPage({ user, flash, pendencias, pagosRecentes, total, csrfToken, q = '', verTodas = false, resumo = null, limite = '' }) {
   const qInput = q ? `<input type="hidden" name="q" value="${escapeHtml(q)}">` : '';
   pendencias = pendencias || [];
   pagosRecentes = pagosRecentes || [];
@@ -773,16 +773,23 @@ function cobrancaPage({ user, flash, pendencias, pagosRecentes, total, csrfToken
           <button class="btn" type="submit">Buscar</button>
           ${q ? '<a class="btn btn-secondary" href="/frota/cobranca">Limpar</a>' : ''}
         </form>
-        ${q ? `<p class="muted" style="margin:8px 0 0;">Mostrando só o que bate com "<strong>${escapeHtml(q)}</strong>": ${pendencias.length} parcela(s) pendente(s).</p>` : ''}
+        ${q ? `<p class="muted" style="margin:8px 0 0;">Mostrando só o que bate com "<strong>${escapeHtml(q)}</strong>": ${pendencias.length} parcela(s) pendente(s), todas as datas.</p>` : ''}
       </div>
-      <div class="stat-grid">
-        <div class="stat-card"><div class="num" style="${total ? 'color:#8a6d00;' : ''}">${formatMoney(total)}</div><div class="label">${q ? 'A receber deste cliente' : 'Total a receber'}</div></div>
+      ${q || !resumo ? `<div class="stat-grid">
+        <div class="stat-card"><div class="num" style="${total ? 'color:#8a6d00;' : ''}">${formatMoney(total)}</div><div class="label">A receber deste cliente</div></div>
         <div class="stat-card"><div class="num">${pendencias.length}</div><div class="label">Parcelas pendentes</div></div>
         <div class="stat-card"><div class="num" style="${vencidas ? 'color:#a1352a;' : ''}">${vencidas}</div><div class="label">Vencidas</div></div>
-      </div>
+      </div>` : `<div class="stat-grid">
+        <div class="stat-card"><div class="num" style="${resumo.vencido ? 'color:#a1352a;' : ''}">${formatMoney(resumo.vencido)}</div><div class="label">Vencido (${resumo.qtdVencidas} parcela(s))</div></div>
+        <div class="stat-card"><div class="num" style="color:#8a6d00;">${formatMoney(resumo.proximos)}</div><div class="label">Vence em até 7 dias</div></div>
+        <div class="stat-card"><div class="num" style="font-size:20px;">${formatMoney(resumo.carteira)}</div><div class="label">Carteira total (${resumo.qtdCarteira} parcelas até o fim dos contratos)</div></div>
+      </div>`}
       <div class="card">
-        <h2 style="margin:0 0 4px;">Pendentes</h2>
-        ${pendencias.length ? pendencias.map(linhaPend).join('') : (q ? '<div class="empty">Nenhuma parcela pendente para essa busca.</div>' : '<div class="empty">Nenhuma cobrança pendente. Tudo pago ✅</div>')}
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+          <h2 style="margin:0 0 4px;">${q ? 'Pendentes do cliente' : verTodas ? 'Todas as parcelas pendentes' : 'Para cobrar agora: vencidas e até ' + formatDateOnly(limite)}</h2>
+          ${q ? '' : verTodas ? '<a class="btn btn-sm btn-secondary" href="/frota/cobranca">Ver só para cobrar agora</a>' : `<a class="btn btn-sm btn-secondary" href="/frota/cobranca?ver=todas">Ver todas (${resumo ? resumo.qtdCarteira : ''})</a>`}
+        </div>
+        ${pendencias.length ? pendencias.map(linhaPend).join('') : (q ? '<div class="empty">Nenhuma parcela pendente para essa busca.</div>' : verTodas ? '<div class="empty">Nenhuma cobrança pendente. Tudo pago ✅</div>' : '<div class="empty">Nada vencido nem vencendo nos próximos 7 dias ✅</div>')}
       </div>
       ${pagosRecentes.length ? `
       <div class="card" style="margin-top:14px;">
