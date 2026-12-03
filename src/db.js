@@ -746,7 +746,8 @@ db.exec(`
   const semParcela = db
     .prepare(
       `SELECT l.* FROM locacoes l
-       WHERE NOT EXISTS (SELECT 1 FROM locacao_parcelas p WHERE p.locacao_id = l.id)`
+       WHERE NOT EXISTS (SELECT 1 FROM locacao_parcelas p WHERE p.locacao_id = l.id)
+         AND COALESCE(l.status, '') <> 'cancelada'`
     )
     .all();
   const ins = db.prepare(

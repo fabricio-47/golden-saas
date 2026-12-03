@@ -591,6 +591,34 @@ async function handleLocacaoPro(ctx) {
     ok('Dados da locação salvos.' + avisoEntrada);
     return done(() => redirect(res, `/locacoes/${m.id}`));
   }
+  // Cancelar locação (lançada por engano / teste). Nada é apagado: a locação fica
+  // com status 'cancelada' (sai de comissão, frota e relatórios) e as parcelas em
+  // aberto deixam de ser cobradas. Parcela paga precisa ser estornada antes
+  // (botão Desfazer), para o dinheiro sair do caixa com rastro.
+  if ((m = matchRoute('/locacoes/:id/cancelar', pathname)) && method === 'POST') {
+    if (!ger) return done(() => forbidden(res));
+    const loc = db.prepare('SELECT * FROM locacoes WHERE id=?').get(m.id);
+    if (!loc) return done(() => notFound(res));
+    const volta = `/locacoes/${m.id}`;
+    if (loc.status !== 'ativa') { erro('Só dá para cancelar locação em andamento.'); return done(() => redirect(res, volta)); }
+    const motivo = txt(body.motivo);
+    if (!motivo) { erro('Escreva o motivo do cancelamento.'); return done(() => redirect(res, volta)); }
+    const pagas = db.prepare('SELECT numero FROM locacao_parcelas WHERE locacao_id=? AND pago=1 ORDER BY numero').all(m.id);
+    if (pagas.length) {
+      erro(`Esta locação tem ${pagas.length} parcela(s) paga(s) (nº ${pagas.map((p) => p.numero).join(', ')}). Se o pagamento foi lançado por engano, clique em "Desfazer" em cada uma e cancele de novo. Se o cliente pagou de verdade, use "Registrar devolução".`);
+      return done(() => redirect(res, volta));
+    }
+    const nota = `CANCELADA em ${brData(hoje())} por ${user.name}: ${motivo}`;
+    db.exec('BEGIN');
+    try {
+      db.prepare('DELETE FROM locacao_parcelas WHERE locacao_id=? AND pago=0').run(m.id);
+      db.prepare("UPDATE locacoes SET status='cancelada', data_devolucao=?, observacoes=TRIM(COALESCE(observacoes,'') || char(10) || ?) WHERE id=?").run(hoje(), nota, m.id);
+      db.exec('COMMIT');
+    } catch (e) { db.exec('ROLLBACK'); throw e; }
+    if (loc.frota_id) syncModelo(loc.frota_id);
+    ok(`Locação #${m.id} cancelada. A moto voltou a ficar disponível e a locação saiu de comissão, cobrança e relatórios.`);
+    return done(() => redirect(res, volta));
+  }
   if ((m = matchRoute('/locacoes/:id/devolver', pathname)) && method === 'POST') {
     const loc = db.prepare('SELECT * FROM locacoes WHERE id=?').get(m.id);
     if (!loc) return done(() => notFound(res));

@@ -499,7 +499,12 @@ function locacaoDetalhePage({ user, flash, loc, parcelas, ocorrencias, modelosCo
             <div class="field"><label>Km na devolução</label><input type="number" name="km_retorno" min="0"></div>
           </div>
           <button class="btn">Registrar devolução</button>
-        </form></div>`
+        </form></div>${podeGerenciar ? `<div class="card"><h2 style="margin-top:0;">Cancelar locação</h2>
+        <p class="muted" style="margin-top:0;">Só para locação lançada por engano ou de teste. Nada é apagado: ela fica como cancelada e sai de comissão, cobrança e relatórios. Se tiver parcela paga por engano, clique em "Desfazer" nela antes.</p>
+        <form method="POST" action="/locacoes/${loc.id}/cancelar" onsubmit="return confirm('Cancelar a locação #${loc.id}? As parcelas em aberto deixam de ser cobradas.');">${csrfInput(csrfToken)}
+          <div class="form-grid"><div class="field"><label>Motivo *</label><input name="motivo" required placeholder="Ex.: locação de teste"></div></div>
+          <button class="btn btn-secondary">Cancelar locação</button>
+        </form></div>` : ''}`
           : ''
       }
       ${fotos ? `<div class="card"><h2 style="margin-top:0;">Fotos da entrega</h2>${fotos}</div>` : ''}
