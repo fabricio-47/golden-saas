@@ -418,6 +418,7 @@ function layout({ title, activeNav, user, flash, children }) {
       label: 'Configurações',
       items: [
         { key: 'config-caixa', href: '/configuracoes/caixa', label: 'Caixa' },
+        { key: 'config-empresa', href: '/configuracoes/empresa', label: 'Dados da empresa' },
         { key: 'config-fiscal', href: '/configuracoes/fiscal', label: 'Fiscal / Nota Fiscal' },
         { key: 'catalogo-config', href: '/catalogo/config', label: 'Catálogo digital' },
         { key: 'campos-extras', href: '/campos-extras', label: 'Campos extras (clientes)' },

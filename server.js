@@ -97,6 +97,8 @@ const { relatoriosPage } = require('./src/views/relatorios');
 const { minhasComissoesPage } = require('./src/views/minhasComissoes');
 const { comissaoTabelaPage } = require('./src/views/comissaoTabela');
 const { comissoesPagarPage } = require('./src/views/comissoesPagar');
+const { configEmpresaPage } = require('./src/views/configuracoesEmpresa');
+const { empresa, LOGO_MAX_BYTES, LOGO_TIPOS } = require('./src/empresa');
 const { contasPagarListPage, contaPagarFormPage } = require('./src/views/contasPagar');
 const { contasReceberListPage, contaReceberFormPage } = require('./src/views/contasReceber');
 const { vendasListPage, vendaFormPage, vendaShowPage } = require('./src/views/vendas');
@@ -4815,7 +4817,7 @@ async function handler(req, res) {
         pecas,
         selectedId: url.searchParams.get('produto') || '',
         config: getEtiquetaConfig(),
-        lojaNome: lojaEtq ? lojaEtq.nome : 'Golden Motors',
+        lojaNome: lojaEtq ? lojaEtq.nome : empresa().nome,
         podeConfigurar: hasManagementAccess(user),
         csrfToken: session.csrfToken,
       }));
@@ -5843,6 +5845,31 @@ async function handler(req, res) {
     }
 
     // ---------------- CONFIGURAÇÕES FISCAIS (NF-e) ----------------
+    if (pathname === '/configuracoes/empresa' && method === 'GET') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      return send(res, 200, configEmpresaPage({ user, flash: takeFlash(session.sessionId), emp: empresa(), csrfToken: session.csrfToken }));
+    }
+    if (pathname === '/configuracoes/empresa' && method === 'POST') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      const nome = String(body.empresa_nome || '').trim().slice(0, 80);
+      if (!nome) { setFlash(session.sessionId, 'error', 'Informe o nome da empresa.'); return redirect(res, '/configuracoes/empresa'); }
+      const endereco = String(body.empresa_endereco || '').trim().slice(0, 120) || null;
+      const arq = files.find((f) => f.fieldName === 'empresa_logo' && f.data && f.data.length > 0);
+      let logo;
+      if (arq) {
+        const tipo = String(arq.contentType || '').toLowerCase();
+        if (!LOGO_TIPOS.includes(tipo)) { setFlash(session.sessionId, 'error', 'Logo inválida: use PNG, JPG, WEBP ou SVG.'); return redirect(res, '/configuracoes/empresa'); }
+        if (arq.data.length > LOGO_MAX_BYTES) { setFlash(session.sessionId, 'error', 'Logo grande demais (máximo 600 KB). Diminua a imagem e envie de novo.'); return redirect(res, '/configuracoes/empresa'); }
+        if (tipo === 'image/svg+xml' && /<script|on[a-z]+\s*=|javascript:/i.test(arq.data.toString('utf8'))) { setFlash(session.sessionId, 'error', 'Esse SVG tem código embutido e não pode ser usado. Envie PNG ou JPG.'); return redirect(res, '/configuracoes/empresa'); }
+        logo = `data:${tipo};base64,${arq.data.toString('base64')}`;
+      }
+      if (arq) db.prepare("UPDATE config_geral SET empresa_nome = ?, empresa_endereco = ?, empresa_logo = ?, atualizado_em = datetime('now') WHERE id = 1").run(nome, endereco, logo);
+      else if (body.remover_logo === '1') db.prepare("UPDATE config_geral SET empresa_nome = ?, empresa_endereco = ?, empresa_logo = NULL, atualizado_em = datetime('now') WHERE id = 1").run(nome, endereco);
+      else db.prepare("UPDATE config_geral SET empresa_nome = ?, empresa_endereco = ?, atualizado_em = datetime('now') WHERE id = 1").run(nome, endereco);
+      setFlash(session.sessionId, 'success', 'Dados da empresa salvos. Já valem para O.S., contratos, consulta de preço, etiquetas e WhatsApp.');
+      return redirect(res, '/configuracoes/empresa');
+    }
+
     if (pathname === '/configuracoes/fiscal' && method === 'GET') {
       if (!hasManagementAccess(user)) return forbidden(res);
       return send(res, 200, configFiscalPage({

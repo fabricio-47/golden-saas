@@ -6,7 +6,7 @@
 const { db } = require('./db');
 const { userCanAccessModulo } = require('./roles');
 const { saveReceiptFile, deleteUploadedFile } = require('./uploads');
-const { LOGO_DATA_URI } = require('./assets/logo');
+const { empresa } = require('./empresa');
 const { escapeHtml, formatMoney } = require('./utils');
 const V = require('./views/locacaoPro');
 
@@ -207,7 +207,7 @@ function renderContrato(corpo, vars) {
   if (!/<[a-z][\s\S]*>/i.test(html)) html = escapeHtml(html).replace(/\n/g, '<br>');
   // {!! ... !!}: só a logo é aceita (o WSYS usava PHP aqui; não executamos código).
   html = html.replace(/\{!!([\s\S]*?)!!\}/g, (_, dentro) =>
-    /logo_raw/.test(dentro) ? `<img src="${LOGO_DATA_URI}" style="height:55px;width:auto;">` : ''
+    /logo_raw/.test(dentro) ? (() => { const e = empresa(); return e.logo ? `<img src="${escapeHtml(e.logo)}" style="height:55px;width:auto;">` : ''; })() : ''
   );
   html = html.replace(/\{\{\s*\$([A-Za-z0-9_]+)\s*\}\}/g, (_, nome) => {
     const v = vars[nome];
@@ -756,8 +756,8 @@ async function handleLocacaoPro(ctx) {
   if (pathname === '/frota/agenda-cobranca' && method === 'GET') {
     if (!ger) return done(() => forbidden(res));
     const parcelas = db.prepare(`SELECT p.id, p.valor, p.vencimento, p.numero, p.locacao_id, c.nome cliente_nome, c.telefone cliente_telefone, f.identificacao modelo FROM locacao_parcelas p JOIN locacoes l ON l.id=p.locacao_id LEFT JOIN clientes c ON c.id=l.cliente_id LEFT JOIN frota f ON f.id=l.frota_id WHERE p.pago=0 AND p.valor>0 ORDER BY p.vencimento ASC`).all();
-    const empresa = (db.prepare('SELECT catalogo_titulo t FROM config_geral WHERE id=1').get() || {}).t || 'Golden Motors';
-    return done(() => send(res, 200, V.agendaCobrancaPage({ user, flash: flash(), parcelas, hoje: hoje(), empresa, csrfToken })));
+    const nomeEmpresa = empresa().nome;
+    return done(() => send(res, 200, V.agendaCobrancaPage({ user, flash: flash(), parcelas, hoje: hoje(), empresa: nomeEmpresa, csrfToken })));
   }
 
   // ---------------- recebidas (parcelas pagas)

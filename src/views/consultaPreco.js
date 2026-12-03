@@ -1,6 +1,7 @@
 'use strict';
 
 const { layout } = require('./layout');
+const { empresa } = require('../empresa');
 const { escapeHtml } = require('../utils');
 
 // Tela de CONSULTA DE PREÇO: calculadora de balcão, 100% no navegador.
@@ -130,6 +131,7 @@ function consultaPrecoPage({ user, flash, pecas, cartao = { parcelas: 10, parcel
       </div>
 
       <script>
+        var EMPRESA_NOME = ${JSON.stringify(escapeHtml(empresa().nome))};
         var CP_PRODUTOS = ${produtosJson};
         var cpItens = [];
 
@@ -301,7 +303,7 @@ function consultaPrecoPage({ user, flash, pecas, cartao = { parcelas: 10, parcel
             '.tot{display:flex;justify-content:space-between;font-size:18px;font-weight:700;border-top:2px solid #333;padding-top:10px;}' +
             '.desc{display:flex;justify-content:space-between;color:#a1352a;font-size:14px;padding:2px 0;}' +
             '.obs{color:#999;font-size:11px;margin-top:30px;}</style></head><body>' +
-            '<h1>Consulta de preço — Golden Motors</h1><div class="sub">Emitido em ' + hoje + ' · Documento sem valor fiscal</div>' +
+            '<h1>Consulta de preço — ' + EMPRESA_NOME + '</h1><div class="sub">Emitido em ' + hoje + ' · Documento sem valor fiscal</div>' +
             '<table><thead><tr><th>Item</th><th style="text-align:center;">Qtd.</th><th style="text-align:right;">Preço unit.</th><th style="text-align:right;">Subtotal</th></tr></thead><tbody>' +
             linhas + '</tbody></table>' +
             (desc > 0 ? '<div class="desc"><span>Desconto</span><span>- ' + cpMoney(desc) + '</span></div>' : '') +

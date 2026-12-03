@@ -5,6 +5,7 @@
 // por moto, agendamentos, modelos de contrato e relatórios de lucratividade.
 
 const { layout } = require('./layout');
+const { empresa } = require('../empresa');
 const { escapeHtml, formatMoney, formatDateOnly } = require('../utils');
 
 const esc = escapeHtml;
@@ -932,9 +933,11 @@ function waRevisao(tel, nome, prox, vencida) {
   if (!d) return '';
   if (d.length <= 11) d = '55' + d;
   const primeiro = String(nome || '').split(' ')[0];
+  const emp = empresa();
+  const onde = emp.endereco ? ` Loja: ${emp.endereco}.` : '';
   const msg = vencida
-    ? `Olá ${primeiro}! Aqui é da Golden Motors. A revisão periódica da sua moto venceu em ${prox}. Ela é obrigatória a cada 90 dias para manter a garantia. Podemos agendar? Loja na Barra Olímpica.`
-    : `Olá ${primeiro}! Aqui é da Golden Motors. A revisão periódica da sua moto vence em ${prox} (obrigatória a cada 90 dias para manter a garantia). Quer agendar? Loja na Barra Olímpica.`;
+    ? `Olá ${primeiro}! Aqui é da ${emp.nome}. A revisão periódica da sua moto venceu em ${prox}. Ela é obrigatória a cada 90 dias para manter a garantia. Podemos agendar?${onde}`
+    : `Olá ${primeiro}! Aqui é da ${emp.nome}. A revisão periódica da sua moto vence em ${prox} (obrigatória a cada 90 dias para manter a garantia). Quer agendar?${onde}`;
   return `<a class="btn btn-sm btn-secondary" target="_blank" href="https://wa.me/${d}?text=${encodeURIComponent(msg)}">WhatsApp</a>`;
 }
 function revisoesPage({ user, flash, lista, total, filtro, csrfToken }) {

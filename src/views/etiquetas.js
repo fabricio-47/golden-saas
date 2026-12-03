@@ -107,7 +107,7 @@ function etiquetasPage({ user, flash, pecas, selectedId, config, lojaNome, podeC
       <script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.11.6/JsBarcode.all.min.js"></script>
       <script>
         var ETQ_PRODUTOS = ${produtosJson};
-        var ETQ_LOJA = ${JSON.stringify(lojaNome || 'Golden Motors')};
+        var ETQ_LOJA = ${JSON.stringify(lojaNome || '')};
         function etqMoney(v){ return 'R$ ' + (Number(v)||0).toFixed(2).replace('.', ','); }
         function etqFormato(cod){ return (/^[0-9]{13}$/.test(cod)) ? 'EAN13' : 'CODE128'; }
         function etqChk(id){ var e=document.getElementById(id); return e && e.checked; }

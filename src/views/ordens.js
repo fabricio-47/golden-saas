@@ -3,7 +3,7 @@
 const { layout } = require('./layout');
 const { baixaPagamentoCard } = require('./vendas');
 const { escapeHtml, formatDate, formatDateOnly, formatMoney } = require('../utils');
-const { LOGO_DATA_URI } = require('../assets/logo');
+const { empresa } = require('../empresa');
 
 const STATUS_LABELS = {
   orcamento: 'Orçamento',
@@ -942,6 +942,7 @@ const TIPO_VEICULO_LABEL = { bicicleta: 'Scooter elétrica', moto: 'Moto elétri
 // Folha A4 limpa da O.S., pronta pra imprimir ou salvar em PDF. Documento HTML
 // próprio (sem o menu lateral do sistema).
 function ordemImprimirPage({ os, osPecas, osServicos }) {
+  const emp = empresa();
   const checklist = os.checklist_json ? JSON.parse(os.checklist_json) : [];
   const linha = (label, valor) =>
     valor ? `<div class="row"><span class="lbl">${label}</span><span class="val">${escapeHtml(String(valor))}</span></div>` : '';
@@ -977,7 +978,7 @@ function ordemImprimirPage({ os, osPecas, osServicos }) {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>${escapeHtml(os.numero)} - Golden Motors</title>
+<title>${escapeHtml(os.numero)} - ${escapeHtml(emp.nome)}</title>
 <style>
   * { box-sizing: border-box; }
   body { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 0; background: #f2f2f2; font-size: 13px; }
@@ -1019,7 +1020,7 @@ function ordemImprimirPage({ os, osPecas, osServicos }) {
   <div class="toolbar"><button onclick="window.print()">🖨 Imprimir / Salvar PDF</button></div>
   <div class="sheet">
     <div class="head">
-      <img src="${LOGO_DATA_URI}" alt="Golden Motors">
+      ${emp.logo ? `<img src="${escapeHtml(emp.logo)}" alt="${escapeHtml(emp.nome)}">` : `<div style="font-size:20px;font-weight:700;">${escapeHtml(emp.nome)}</div>`}
       <div class="doc">
         <div class="num">Ordem de Serviço ${escapeHtml(os.numero)}</div>
         <div class="meta">Entrada: ${formatDate(os.data_entrada)}</div>
@@ -1080,10 +1081,10 @@ function ordemImprimirPage({ os, osPecas, osServicos }) {
 
     <div class="assinaturas">
       <div>Assinatura do cliente</div>
-      <div>Responsável — Golden Motors</div>
+      <div>Responsável — ${escapeHtml(emp.nome)}</div>
     </div>
 
-    <div class="foot">Golden Motors — Ordem de Serviço ${escapeHtml(os.numero)} · Emitida em ${formatDate(new Date().toISOString())}</div>
+    <div class="foot">${escapeHtml(emp.nome)} — Ordem de Serviço ${escapeHtml(os.numero)} · Emitida em ${formatDate(new Date().toISOString())}</div>
   </div>
   <script>window.addEventListener('load', function(){ setTimeout(function(){ window.print(); }, 350); });</script>
 </body>

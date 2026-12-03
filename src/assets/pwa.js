@@ -10,7 +10,7 @@ const ICON_512 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAgAAAAIACAIAAAB7GkOtAAAAIG
 const MANIFEST = JSON.stringify({
   name: 'Golden SaaS',
   short_name: 'Golden SaaS',
-  description: 'Sistema de gestão da Golden Motors',
+  description: 'Sistema de gestão',
   start_url: '/',
   scope: '/',
   display: 'standalone',

@@ -1319,6 +1319,28 @@ ensureColumn('vendas', 'troco', 'REAL');
 ensureColumn('vendas', 'baixa_por', 'INTEGER');
 ensureColumn('config_geral', 'caixa_sessao_ativo', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('config_geral', 'caixa_limite_diferenca', 'REAL NOT NULL DEFAULT 10');
+// Identidade da empresa desta instalação (nome/logo/endereço nos documentos).
+ensureColumn('config_geral', 'empresa_nome', 'TEXT');
+ensureColumn('config_geral', 'empresa_logo', 'TEXT');
+ensureColumn('config_geral', 'empresa_endereco', 'TEXT');
+ensureColumn('config_geral', 'empresa_migrado', 'INTEGER NOT NULL DEFAULT 0');
+(() => {
+  // Antes a marca "Golden Motors" era fixa no código. Só a instalação que é da
+  // Golden (catálogo ou loja com "golden" no nome) herda nome e logo; as outras
+  // ficam sem logo e com o nome do próprio cadastro até configurarem.
+  const cg = db.prepare('SELECT empresa_migrado, catalogo_titulo FROM config_geral WHERE id = 1').get();
+  if (!cg || cg.empresa_migrado) return;
+  const lojaGolden = db.prepare("SELECT 1 FROM lojas WHERE lower(nome) LIKE '%golden%' LIMIT 1").get();
+  // Sinais da Golden: catálogo/loja com "golden" ou o CNPJ emitente da Golden na config fiscal.
+  let cnpj = '';
+  try { cnpj = String((db.prepare('SELECT cnpj_emitente FROM config_fiscal WHERE id = 1').get() || {}).cnpj_emitente || '').replace(/\D/g, ''); } catch (_) { cnpj = ''; }
+  const ehGolden = /golden/i.test(cg.catalogo_titulo || '') || !!lojaGolden || cnpj === '41037477000129';
+  if (ehGolden) {
+    const { LOGO_DATA_URI } = require('./assets/logo');
+    db.prepare("UPDATE config_geral SET empresa_nome = COALESCE(empresa_nome, 'Golden Motors'), empresa_logo = COALESCE(empresa_logo, ?), empresa_endereco = COALESCE(empresa_endereco, 'Barra Olímpica') WHERE id = 1").run(LOGO_DATA_URI);
+  }
+  db.prepare('UPDATE config_geral SET empresa_migrado = 1 WHERE id = 1').run();
+})();
 
 // Recebimento da O.S. (baixa) — mesmas regras da venda: formas de pagamento,
 // troco, comprovante e caixa do operador.
