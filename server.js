@@ -3442,12 +3442,43 @@ async function handler(req, res) {
     // ---------------- CONTAS A PAGAR ----------------
     // ---------------- FINANCEIRO (resumo consolidado) ----------------
     if (pathname === '/financeiro/caixa-especie' && method === 'GET') {
-      const movimentos = db.prepare("SELECT * FROM caixa_movimentos WHERE tipo IN ('entrada', 'fechamento') ORDER BY id DESC LIMIT 200").all();
+      const { de, ate } = relatorioPeriodo(url);
+      const lojaParam = url.searchParams.get('loja');
+      const { loja, lojas, todas } = lojaDaComissao(user, lojaParam === 'todas' ? 'todas' : toIntOrNull(lojaParam));
+      const lojasAlvo = loja ? [loja] : (todas ? lojas : []);
+      const ids = new Set(lojasAlvo.map((l) => String(l.id)));
+      // Dinheiro que entrou, comissão paga em dinheiro (sai do caixa) e o que o diretor recolheu.
+      const COM = 'EXISTS (SELECT 1 FROM comissao_pagamentos cp WHERE cp.caixa_movimento_id = cm.id)';
+      const tipoCx = `CASE WHEN cm.tipo = 'entrada' THEN 'entrada' WHEN cm.tipo = 'fechamento' THEN 'fechamento' WHEN cm.tipo = 'sangria' AND ${COM} THEN 'comissao' END`;
+      const resumo = db.prepare(
+        `SELECT cm.loja_id,
+                COALESCE(SUM(CASE WHEN ${tipoCx} = 'entrada' AND date(cm.created_at, '-3 hours') BETWEEN ? AND ? THEN cm.valor END), 0) AS entrou,
+                COALESCE(SUM(CASE WHEN ${tipoCx} = 'comissao' AND date(cm.created_at, '-3 hours') BETWEEN ? AND ? THEN cm.valor END), 0) AS comissao,
+                COALESCE(SUM(CASE WHEN ${tipoCx} = 'fechamento' AND date(cm.created_at, '-3 hours') BETWEEN ? AND ? THEN cm.valor END), 0) AS recebido,
+                COALESCE(SUM(CASE WHEN date(cm.created_at, '-3 hours') <= ? THEN
+                  CASE ${tipoCx} WHEN 'entrada' THEN cm.valor WHEN 'comissao' THEN -cm.valor WHEN 'fechamento' THEN -cm.valor ELSE 0 END END), 0) AS a_receber
+         FROM caixa_movimentos cm GROUP BY cm.loja_id`
+      ).all(de, ate, de, ate, de, ate, ate);
+      const porLoja = new Map(resumo.map((r) => [String(r.loja_id), r]));
+      const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+      const linhas = lojasAlvo.map((l) => {
+        const r = porLoja.get(String(l.id)) || {};
+        return { id: l.id, nome: l.nome, entrou: r2(r.entrou), comissao: r2(r.comissao), recebido: r2(r.recebido), aReceber: r2(r.a_receber) };
+      });
+      // Movimento antigo sem loja só aparece para quem enxerga todas.
+      const semLoja = porLoja.get('null');
+      if (todas && semLoja && (semLoja.entrou || semLoja.recebido || semLoja.a_receber)) {
+        linhas.push({ id: null, nome: 'Sem loja (lançamentos antigos)', entrou: r2(semLoja.entrou), comissao: r2(semLoja.comissao), recebido: r2(semLoja.recebido), aReceber: r2(semLoja.a_receber) });
+      }
+      const movimentos = db.prepare(
+        `SELECT cm.*, ${tipoCx} AS tipo_cx, l.nome AS loja_nome FROM caixa_movimentos cm LEFT JOIN lojas l ON l.id = cm.loja_id
+         WHERE ${tipoCx} IS NOT NULL AND date(cm.created_at, '-3 hours') BETWEEN ? AND ?
+         ORDER BY cm.id DESC LIMIT 500`
+      ).all(de, ate).filter((m) => (m.loja_id == null ? todas : ids.has(String(m.loja_id))));
       return send(res, 200, caixaEspeciePage({
         user,
         flash: takeFlash(session.sessionId),
-        saldo: saldoCaixaEspecie(),
-        movimentos,
+        de, ate, loja, lojas, todas: !!todas, linhas, movimentos,
         csrfToken: session.csrfToken,
         podeFechar: hasManagementAccess(user),
       }));
@@ -3455,16 +3486,22 @@ async function handler(req, res) {
 
     if (pathname === '/financeiro/caixa-especie/fechar' && method === 'POST') {
       if (!hasManagementAccess(user)) return forbidden(res);
-      const valor = Math.max(0, toFloatOrNull(body.valor) || 0);
+      const { loja } = lojaDaComissao(user, toIntOrNull(body.loja_id));
+      const volta = `/financeiro/caixa-especie?de=${encodeURIComponent(body.de || '')}&ate=${encodeURIComponent(body.ate || '')}&loja=${encodeURIComponent(body.volta_loja || (loja ? loja.id : 'todas'))}`;
+      if (!loja || String(loja.id) !== String(toIntOrNull(body.loja_id))) {
+        setFlash(session.sessionId, 'error', 'Escolha de qual loja você está recebendo o dinheiro.');
+        return redirect(res, volta);
+      }
+      const valor = Math.round(Math.max(0, toFloatOrNull(body.valor) || 0) * 100) / 100;
       if (valor <= 0) {
-        setFlash(session.sessionId, 'error', 'Informe um valor maior que zero para fechar o caixa.');
-        return redirect(res, '/financeiro/caixa-especie');
+        setFlash(session.sessionId, 'error', 'Informe um valor maior que zero.');
+        return redirect(res, volta);
       }
       const obs = (body.obs || '').trim();
-      db.prepare("INSERT INTO caixa_movimentos (tipo, valor, descricao, usuario_id) VALUES ('fechamento', ?, ?, ?)")
-        .run(valor, obs ? `Fechamento: ${obs}` : `Fechamento do caixa (${user.name})`, user.id);
-      setFlash(session.sessionId, 'success', `Caixa fechado: ${formatMoney(valor)} retirado. Saldo restante: ${formatMoney(saldoCaixaEspecie())}.`);
-      return redirect(res, '/financeiro/caixa-especie');
+      db.prepare("INSERT INTO caixa_movimentos (tipo, valor, descricao, usuario_id, loja_id) VALUES ('fechamento', ?, ?, ?, ?)")
+        .run(valor, obs ? `Recebido pelo diretor: ${obs}` : `Recebido pelo diretor (${user.name})`, user.id, loja.id);
+      setFlash(session.sessionId, 'success', `Recebido ${formatMoney(valor)} em espécie da loja ${loja.nome}.`);
+      return redirect(res, volta);
     }
 
     if (pathname === '/financeiro' && method === 'GET') {
