@@ -14,6 +14,13 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { db } = require('./db');
 const { hasManagementAccess, canSeeAllLojas } = require('./roles');
+const { MANUAL } = require('./iaManual');
+const { empresa: dadosEmpresa } = require('./empresa');
+
+// Regras e respostas da empresa, escritas pela Direção (Configurações > Assistente IA).
+function instrucoesEmpresa() {
+  try { return String((db.prepare('SELECT ia_instrucoes t FROM config_geral WHERE id=1').get() || {}).t || '').trim(); } catch { return ''; }
+}
 
 const MODELO = process.env.IA_MODELO || 'gemini-3.8-flash';
 const MAX_VOLTAS = 8; // chamadas de ferramenta por pergunta
@@ -115,15 +122,22 @@ const GUIA_SISTEMA = `Menu do Golden SaaS (onde fica cada coisa):
 - Configurações: Caixa (senha de baixa), Fiscal / Nota Fiscal, Catálogo digital, Campos extras, Lojas, Usuários, Níveis de permissão, Auditoria, Backup.`;
 
 function promptSistema(user, comDados) {
-  const empresa = (() => { try { return db.prepare('SELECT catalogo_titulo t FROM config_geral WHERE id=1').get().t; } catch { return null; } })();
+  const empresa = (() => { try { return dadosEmpresa().nome; } catch { return null; } })();
+  const regras = instrucoesEmpresa();
   return `Você é o assistente do Golden SaaS${empresa ? ` da empresa "${empresa}"` : ''}, um sistema de gestão para loja/oficina/locação de motos e bicicletas elétricas.
 Responda sempre em português do Brasil, direto e curto, como um gerente experiente. Hoje é ${hojeSP()} (horário de Brasília).
 Usuário: ${user.name}.
 
 ${GUIA_SISTEMA}
 
+${MANUAL}
+${regras ? `
+REGRAS E RESPOSTAS DA EMPRESA (definidas pela Direção; valem acima do manual quando houver conflito):
+${regras}
+` : ''}
 Regras:
-- Dúvida de uso: diga o caminho no menu e os passos. Se não souber se uma função existe, diga que não tem certeza; não invente tela nem botão.
+- Dúvida de uso: responda com o caminho no menu e os passos numerados, curtos, usando o MANUAL. Se o manual e o menu não cobrem, diga que não tem certeza e oriente a perguntar ao gestor; não invente tela, botão nem regra.
+- Se a pergunta for sobre regra da empresa (prazo, valor, política, quem faz o quê) e não estiver nas REGRAS DA EMPRESA, diga que não sabe e mande confirmar com o gestor.
 - Você NÃO altera nada no sistema. Se pedirem para mudar um dado, explique onde o usuário faz isso.
 ${
   comDados
@@ -279,4 +293,4 @@ async function handleIa(ctx) {
   return true;
 }
 
-module.exports = { handleIa, consultarSql, esquemaBanco, resumoNegocio };
+module.exports = { handleIa, consultarSql, esquemaBanco, resumoNegocio, promptSistema };

@@ -98,6 +98,7 @@ const { minhasComissoesPage } = require('./src/views/minhasComissoes');
 const { comissaoTabelaPage } = require('./src/views/comissaoTabela');
 const { comissoesPagarPage, locacoesSemVendedorPage } = require('./src/views/comissoesPagar');
 const { configEmpresaPage } = require('./src/views/configuracoesEmpresa');
+const { configAssistentePage } = require('./src/views/configuracoesAssistente');
 const { empresa, LOGO_MAX_BYTES, LOGO_TIPOS } = require('./src/empresa');
 const { contasPagarListPage, contaPagarFormPage } = require('./src/views/contasPagar');
 const { contasReceberListPage, contaReceberFormPage } = require('./src/views/contasReceber');
@@ -5957,6 +5958,23 @@ async function handler(req, res) {
     }
 
     // ---------------- CONFIGURAÇÕES FISCAIS (NF-e) ----------------
+    if (pathname === '/configuracoes/assistente' && method === 'GET') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      const cfg = db.prepare('SELECT ia_instrucoes FROM config_geral WHERE id = 1').get() || {};
+      let perguntas = [];
+      try {
+        perguntas = db.prepare('SELECT l.created_at, l.pergunta, l.erro, u.name AS usuario FROM ia_log l LEFT JOIN users u ON u.id = l.user_id ORDER BY l.id DESC LIMIT 100').all();
+      } catch (e) { perguntas = []; }
+      return send(res, 200, configAssistentePage({ user, flash: takeFlash(session.sessionId), instrucoes: cfg.ia_instrucoes || '', perguntas, ligado: !!process.env.GEMINI_API_KEY, csrfToken: session.csrfToken }));
+    }
+    if (pathname === '/configuracoes/assistente' && method === 'POST') {
+      if (!hasManagementAccess(user)) return forbidden(res);
+      const txt = String(body.ia_instrucoes || '').trim().slice(0, 20000) || null;
+      db.prepare("UPDATE config_geral SET ia_instrucoes = ?, atualizado_em = datetime('now') WHERE id = 1").run(txt);
+      setFlash(session.sessionId, 'success', 'Regras do assistente salvas. Já valem na próxima pergunta.');
+      return redirect(res, '/configuracoes/assistente');
+    }
+
     if (pathname === '/configuracoes/empresa' && method === 'GET') {
       if (!hasManagementAccess(user)) return forbidden(res);
       return send(res, 200, configEmpresaPage({ user, flash: takeFlash(session.sessionId), emp: empresa(), csrfToken: session.csrfToken }));

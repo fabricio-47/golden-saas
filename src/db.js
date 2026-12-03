@@ -1324,6 +1324,8 @@ ensureColumn('config_geral', 'empresa_nome', 'TEXT');
 ensureColumn('config_geral', 'empresa_logo', 'TEXT');
 ensureColumn('config_geral', 'empresa_endereco', 'TEXT');
 ensureColumn('config_geral', 'empresa_migrado', 'INTEGER NOT NULL DEFAULT 0');
+// Assistente IA: regras e respostas da empresa que a Direção escreve.
+ensureColumn('config_geral', 'ia_instrucoes', 'TEXT');
 (() => {
   // Antes a marca "Golden Motors" era fixa no código. Só a instalação que é da
   // Golden (catálogo ou loja com "golden" no nome) herda nome e logo; as outras
