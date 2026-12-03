@@ -1257,8 +1257,9 @@ function comissaoDoVendedor(vendedorId, de, ate, lojaId = null) {
 }
 function pagamentosComissao(where, params) {
   return db.prepare(
-    `SELECT cp.*, u.name AS vendedor_nome, p.name AS pago_por_nome
+    `SELECT cp.*, u.name AS vendedor_nome, p.name AS pago_por_nome, lj.nome AS loja_nome
      FROM comissao_pagamentos cp JOIN users u ON u.id = cp.vendedor_id LEFT JOIN users p ON p.id = cp.pago_por
+     LEFT JOIN lojas lj ON lj.id = cp.loja_id
      WHERE ${where} ORDER BY cp.pago_em DESC, cp.id DESC`
   ).all(...params);
 }
@@ -1271,8 +1272,10 @@ function lojaDaComissao(user, lojaPedida) {
     const propria = lojas.find((l) => String(l.id) === String(user.loja_id)) || (user.loja_id ? { id: user.loja_id, nome: '' } : null);
     return { loja: propria, lojas: propria ? [propria] : [] };
   }
-  const loja = lojas.find((l) => String(l.id) === String(lojaPedida)) || lojas[0] || null;
-  return { loja, lojas };
+  // Quem enxerga todas: "todas" (padrão) ou uma loja específica.
+  if (lojaPedida == null || lojaPedida === '' || lojaPedida === 'todas') return { loja: null, lojas, todas: lojas.length > 0 };
+  const loja = lojas.find((l) => String(l.id) === String(lojaPedida)) || null;
+  return loja ? { loja, lojas } : { loja: null, lojas, todas: lojas.length > 0 };
 }
 // Limite de tentativas de senha na confirmação (por usuário, em memória).
 const tentativasConfirmacao = new Map();
@@ -2970,7 +2973,7 @@ async function handler(req, res) {
       const de = /^\d{4}-\d{2}-\d{2}$/.test(body.de || '') ? body.de : null;
       const ate = /^\d{4}-\d{2}-\d{2}$/.test(body.ate || '') ? body.ate : null;
       const { loja } = lojaDaComissao(user, toIntOrNull(body.loja_id));
-      const volta = `/comissoes?de=${encodeURIComponent(body.de || '')}&ate=${encodeURIComponent(body.ate || '')}${loja ? '&loja=' + loja.id : ''}`;
+      const volta = `/comissoes?de=${encodeURIComponent(body.de || '')}&ate=${encodeURIComponent(body.ate || '')}&loja=${body.volta_loja === 'todas' ? 'todas' : (loja ? loja.id : 'todas')}`;
       if (!loja || String(loja.id) !== String(toIntOrNull(body.loja_id))) { setFlash(session.sessionId, 'error', 'Loja inválida para este pagamento.'); return redirect(res, volta); }
       if (!vendId || !de || !ate || de > ate) { setFlash(session.sessionId, 'error', 'Período ou vendedor inválido.'); return redirect(res, volta); }
       const forma = FORMAS_COMISSAO[body.forma_pagamento] ? body.forma_pagamento : null;
@@ -3010,7 +3013,7 @@ async function handler(req, res) {
       if (!pg) return notFound(res);
       const { loja: lojaPerm } = lojaDaComissao(user, pg.loja_id);
       if (pg.loja_id && (!lojaPerm || String(lojaPerm.id) !== String(pg.loja_id))) return forbidden(res);
-      const volta = `/comissoes?de=${encodeURIComponent(pg.periodo_de)}&ate=${encodeURIComponent(pg.periodo_ate)}${pg.loja_id ? '&loja=' + pg.loja_id : ''}`;
+      const volta = `/comissoes?de=${encodeURIComponent(pg.periodo_de)}&ate=${encodeURIComponent(pg.periodo_ate)}&loja=${body.volta_loja === 'todas' || !pg.loja_id ? 'todas' : pg.loja_id}`;
       if (pg.status !== 'aguardando') { setFlash(session.sessionId, 'error', 'Só dá para cancelar pagamento que ainda não foi confirmado pelo vendedor.'); return redirect(res, volta); }
       db.prepare("UPDATE comissao_pagamentos SET status = 'cancelado', cancelado_em = datetime('now') WHERE id = ?").run(m.id);
       if (pg.conta_pagar_id) db.prepare('DELETE FROM contas_pagar WHERE id = ?').run(pg.conta_pagar_id);
@@ -3029,10 +3032,25 @@ async function handler(req, res) {
     if (pathname === '/comissoes' && method === 'GET') {
       if (!hasManagementAccess(user)) return forbidden(res);
       const { de, ate } = relatorioPeriodo(url);
-      const { loja, lojas } = lojaDaComissao(user, toIntOrNull(url.searchParams.get('loja')));
-      const comissoes = loja ? calcularComissoes(user, de, ate, { lojaId: loja.id }) : { lista: [], locSemVendedor: 0 };
-      const pagamentosCom = loja ? pagamentosComissao("cp.status <> 'cancelado' AND cp.periodo_de <= ? AND cp.periodo_ate >= ? AND COALESCE(cp.loja_id, 0) = ?", [ate, de, loja.id]) : [];
-      return send(res, 200, comissoesPagarPage({ user, flash: takeFlash(session.sessionId), de, ate, comissoes, pagamentosCom, csrfToken: session.csrfToken, loja, lojas }));
+      const lojaParam = url.searchParams.get('loja');
+      const { loja, lojas, todas } = lojaDaComissao(user, lojaParam === 'todas' ? 'todas' : toIntOrNull(lojaParam));
+      let comissoes = { lista: [], locSemVendedor: 0 };
+      let pagamentosCom = [];
+      if (loja) {
+        comissoes = calcularComissoes(user, de, ate, { lojaId: loja.id });
+        comissoes.lista.forEach((c) => { c.lojaId = loja.id; c.lojaNome = loja.nome; });
+        pagamentosCom = pagamentosComissao("cp.status <> 'cancelado' AND cp.periodo_de <= ? AND cp.periodo_ate >= ? AND COALESCE(cp.loja_id, 0) = ?", [ate, de, loja.id]);
+      } else if (todas) {
+        // Todas as lojas: uma linha por vendedor em cada loja (cada pagamento continua sendo de uma loja).
+        for (const lj of lojas) {
+          const r = calcularComissoes(user, de, ate, { lojaId: lj.id });
+          r.lista.forEach((c) => { c.lojaId = lj.id; c.lojaNome = lj.nome; comissoes.lista.push(c); });
+          comissoes.locSemVendedor = r.locSemVendedor;
+        }
+        comissoes.lista.sort((a, b) => b.total - a.total);
+        pagamentosCom = pagamentosComissao("cp.status <> 'cancelado' AND cp.periodo_de <= ? AND cp.periodo_ate >= ?", [ate, de]);
+      }
+      return send(res, 200, comissoesPagarPage({ user, flash: takeFlash(session.sessionId), de, ate, comissoes, pagamentosCom, csrfToken: session.csrfToken, loja, lojas, todas: !!todas }));
     }
 
     if (pathname === '/comissoes/pendentes.json' && method === 'GET') {
