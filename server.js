@@ -4516,7 +4516,7 @@ async function handler(req, res) {
       const clientes = db.prepare('SELECT id, nome FROM clientes ORDER BY nome ASC').all();
       const ar = db.prepare('SELECT COALESCE(SUM(valor),0) t, COUNT(*) c FROM locacao_parcelas WHERE pago = 0 AND valor > 0').get();
       const vendedoresLoc = db.prepare('SELECT id, name FROM users WHERE ativo = 1 ORDER BY name ASC').all();
-      return send(res, 200, frotaPainelPage({ user, vendedores: vendedoresLoc, flash: takeFlash(session.sessionId), modelos, clientes, csrfToken: session.csrfToken, podeGerenciar: gestaoLocacao(user), totalReceber: ar.t, qtdPendentes: ar.c, prefill, novaLocacao: pathname === '/locacoes/nova' }));
+      return send(res, 200, frotaPainelPage({ user, vendedores: vendedoresLoc, flash: takeFlash(session.sessionId), modelos, clientes, csrfToken: session.csrfToken, podeGerenciar: gestaoLocacao(user), totalReceber: ar.t, qtdPendentes: ar.c, prefill, novaLocacao: pathname === '/locacoes/nova', modeloSel: pathname === '/locacoes/nova' ? toIntOrNull(url.searchParams.get('modelo')) : null }));
     }
     if (pathname === '/frota/cobranca' && method === 'GET') {
       if (!gestaoLocacao(user)) return forbidden(res);

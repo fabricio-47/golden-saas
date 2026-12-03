@@ -98,7 +98,7 @@ const PERIODO_SCRIPT = `
   if(document.readyState!=='loading') frPeriodoInit(); else document.addEventListener('DOMContentLoaded', frPeriodoInit);
 `;
 
-function frotaPainelPage({ user, vendedores = [], flash, modelos, clientes, csrfToken, podeGerenciar = true, totalReceber = 0, qtdPendentes = 0, prefill = null, novaLocacao = false }) {
+function frotaPainelPage({ user, vendedores = [], flash, modelos, clientes, csrfToken, podeGerenciar = true, totalReceber = 0, qtdPendentes = 0, prefill = null, novaLocacao = false, modeloSel = null }) {
   const hojeStr = new Date().toLocaleDateString('en-CA');
   modelos = modelos || [];
   // Calcula aqui, a partir das locações ativas, pra o contador grande bater
@@ -112,8 +112,10 @@ function frotaPainelPage({ user, vendedores = [], flash, modelos, clientes, csrf
     }).length;
     m.em_manutencao = m.em_manutencao || 0;
     m.disponiveis = Math.max(0, (m.quantidade_total || 0) - m.alugadas - m.em_manutencao);
+    // Com motos cadastradas, o que vale para alugar é a moto livre de verdade (a mesma lista do "Nova locação").
+    m.livres = m.qtd_unidades ? (m.unidades_disp || []).length : m.disponiveis;
   });
-  const totDisp = modelos.reduce((s, m) => s + m.disponiveis, 0);
+  const totDisp = modelos.reduce((s, m) => s + m.livres, 0);
   const totAlug = modelos.reduce((s, m) => s + m.alugadas, 0);
   const totManut = modelos.reduce((s, m) => s + m.em_manutencao, 0);
   const totAtras = modelos.reduce((s, m) => s + m.atrasadas, 0);
@@ -189,7 +191,7 @@ function frotaPainelPage({ user, vendedores = [], flash, modelos, clientes, csrf
       if (podeGerenciar) acoes.push(`<a class="btn btn-sm btn-secondary" href="/frota/${m.id}/editar">Editar modelo</a>`);
 
       return `
-      <div class="card" style="margin-bottom:12px;">
+      <div class="card" id="modelo-${m.id}" style="margin-bottom:12px;scroll-margin-top:12px;">
         <div class="page-header" style="margin-bottom:6px;align-items:flex-start;">
           <div>
             <h2 style="margin:0;">${escapeHtml(m.identificacao)} <span class="${dispBadge}" style="font-size:12px;vertical-align:middle;">${m.disponiveis} de ${m.quantidade_total} disponível(is)</span></h2>
@@ -381,6 +383,32 @@ function frotaPainelPage({ user, vendedores = [], flash, modelos, clientes, csrf
             : ''
         }
       </div>
+      ${!novaLocacao ? (() => {
+        const ord = [...modelos].sort((a, b) => (b.livres > 0) - (a.livres > 0) || b.livres - a.livres || String(a.identificacao).localeCompare(String(b.identificacao)));
+        const totLivres = modelos.reduce((s, m) => s + m.livres, 0);
+        const tiles = ord.map((m) => {
+          const ok = m.livres > 0;
+          const preco = m.valor_semanal != null ? formatMoney(m.valor_semanal) + '/sem' : m.valor_mensal != null ? formatMoney(m.valor_mensal) + '/mês' : m.valor_diaria != null ? formatMoney(m.valor_diaria) + '/dia' : '';
+          const chassis = (m.unidades_disp || []).slice(0, 4).map((u) => escapeHtml([u.chassi ? '…' + String(u.chassi).slice(-6) : u.placa, u.cor].filter(Boolean).join(' '))).join('<br>');
+          const resto = (m.unidades_disp || []).length > 4 ? `<br>+${(m.unidades_disp || []).length - 4}` : '';
+          return `
+          <div ${ok ? `onclick="if(!event.target.closest('a'))location.href='/locacoes/nova?modelo=${m.id}'" title="Nova locação de ${escapeHtml(m.identificacao)}" ` : ''}style="border:1px solid var(--border);border-left:4px solid ${ok ? '#1f6b3a' : '#bbb'};border-radius:10px;padding:12px;background:#fff;${ok ? 'cursor:pointer;' : 'opacity:.6;'}display:flex;flex-direction:column;gap:6px;">
+            <div style="font-weight:700;">${escapeHtml(m.identificacao)}</div>
+            <div><span style="font-size:28px;font-weight:700;color:${ok ? '#1f6b3a' : '#888'};">${m.livres}</span> <span class="muted">livre(s) de ${m.quantidade_total || 0}</span></div>
+            <div class="muted" style="font-size:12px;">${m.alugadas} alugada(s)${m.em_manutencao ? ' · ' + m.em_manutencao + ' manutenção' : ''}${preco ? ' · ' + preco : ''}</div>
+            ${chassis ? `<div class="muted" style="font-size:12px;line-height:1.4;">${chassis}${resto}</div>` : ''}
+            <div style="margin-top:auto;display:flex;gap:6px;flex-wrap:wrap;">
+              ${ok ? `<a class="btn btn-sm" href="/locacoes/nova?modelo=${m.id}">Nova locação</a>` : '<span class="muted" style="font-size:12px;">Esgotado</span>'}
+              <a class="btn btn-sm btn-secondary" href="/frota/${m.id}/unidades">Motos</a>
+            </div>
+          </div>`;
+        }).join('');
+        return `<div class="card">
+          <div class="page-header" style="margin-bottom:10px;"><div><h2 style="margin:0;">Disponíveis para locação agora</h2>
+            <p class="subtitle" style="margin:2px 0 0;">${totLivres} moto(s) livre(s) para sair hoje, por modelo</p></div></div>
+          ${tiles ? `<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:12px;">${tiles}</div>` : '<p class="muted">Nenhum modelo cadastrado.</p>'}
+        </div>`;
+      })() : ''}
 ${novaLocacao ? `
       <div class="card">
         <div class="form-grid">
@@ -389,7 +417,7 @@ ${novaLocacao ? `
             <select id="nl_veiculo" onchange="nlEscolher(this)">
               <option value="">Selecione a moto que está saindo...</option>
               ${modelos
-                .filter((m) => m.disponiveis > 0)
+                .filter((m) => m.livres > 0 && (!modeloSel || String(m.id) === String(modeloSel)))
                 .map((m) =>
                   m.qtd_unidades
                     ? `<optgroup label="${escapeHtml(m.identificacao)}">${(m.unidades_disp || [])
@@ -399,7 +427,7 @@ ${novaLocacao ? `
                 )
                 .join('')}
             </select>
-            <small class="muted">Só aparecem motos disponíveis (não locadas, fora de manutenção).</small>
+            <small class="muted">Só aparecem motos disponíveis (não locadas, fora de manutenção).${modeloSel ? ' <a class="link-btn" href="/locacoes/nova">Ver todos os modelos</a>' : ''}</small>
           </div>
         </div>
         <div id="nl_form"></div>
@@ -421,6 +449,11 @@ ${novaLocacao ? `
           var su = box.querySelector('select[name=unidade_id]');
           if (su && uni) { su.value = uni; su.dispatchEvent(new Event('change', { bubbles: true })); su.closest('.field').style.display = 'none'; }
         }
+        // Veio do painel clicando num modelo: se só tem uma moto livre, já escolhe; senão abre a lista do modelo.
+        (function(){ var sel = document.getElementById('nl_veiculo'); if (!sel || !${modeloSel ? 'true' : 'false'}) return;
+          var ops = [].slice.call(sel.options).filter(function(o){ return o.value; });
+          if (ops.length === 1) { sel.value = ops[0].value; nlEscolher(sel); } else if (ops.length > 1) { sel.focus(); }
+        })();
       </script>` : ''}
       <script>
         function frAbrirAlugar(id){ var b=document.getElementById('fr_alugar_'+id); if(b){ b.style.display='block'; b.scrollIntoView({behavior:'smooth',block:'nearest'}); } }
