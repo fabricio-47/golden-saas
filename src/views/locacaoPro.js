@@ -367,7 +367,7 @@ function reparcelarForm(loc, r, csrfToken) {
   </details>`;
 }
 
-function locacaoDetalhePage({ user, flash, loc, parcelas, ocorrencias, modelosContrato, csrfToken, podeGerenciar, reparc = null, documentos = [] }) {
+function locacaoDetalhePage({ user, flash, loc, parcelas, ocorrencias, modelosContrato, csrfToken, podeGerenciar, reparc = null, documentos = [], vendedores = [] }) {
   const total = parcelas.reduce((s, p) => s + (Number(p.valor) || 0), 0);
   const pago = parcelas.filter((p) => p.pago).reduce((s, p) => s + (Number(p.valor) || 0), 0);
   const linP = parcelas.map((p) => {
@@ -478,6 +478,7 @@ function locacaoDetalhePage({ user, flash, loc, parcelas, ocorrencias, modelosCo
         <h2 style="margin-top:0;">Dados do contrato</h2>
         <form method="POST" action="/locacoes/${loc.id}/dados">${csrfInput(csrfToken)}
           <div class="form-grid">
+            <div class="field"><label>Vendedor (comissão)</label><select name="vendedor_id"><option value="">— sem vendedor —</option>${(vendedores || []).map((v) => `<option value="${v.id}"${v.id === loc.vendedor_id ? ' selected' : ''}>${esc(v.name)}</option>`).join('')}</select></div>
             ${f('data_saida', 'Data de saída', 'date')}${f('hora_saida', 'Hora de saída', 'time')}
             ${f('devolucao_prevista', 'Retorno previsto', 'date')}${f('hora_retorno', 'Hora de retorno', 'time')}
             ${f('km_saida', 'Km de saída', 'number')}${f('valor_caucao', 'Entrada (R$)', 'number')}

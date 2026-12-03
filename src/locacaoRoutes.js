@@ -561,7 +561,8 @@ async function handleLocacaoPro(ctx) {
     const modelosContrato = db.prepare('SELECT id, titulo FROM contrato_modelos ORDER BY titulo').all();
     const reparc = infoParcelasAbertas(m.id);
     const documentos = db.prepare(`SELECT d.*, datetime(d.created_at, '-3 hours') created_at, u.name enviado_nome FROM locacao_documentos d LEFT JOIN users u ON u.id=d.enviado_por WHERE d.locacao_id=? ORDER BY d.id DESC`).all(m.id);
-    return done(() => send(res, 200, V.locacaoDetalhePage({ user, flash: flash(), loc, parcelas, ocorrencias, modelosContrato, csrfToken, podeGerenciar: ger, reparc, documentos })));
+    const vendedores = db.prepare('SELECT id, name FROM users WHERE ativo = 1 OR id = ? ORDER BY name ASC').all(loc.vendedor_id || 0);
+    return done(() => send(res, 200, V.locacaoDetalhePage({ user, flash: flash(), loc, parcelas, ocorrencias, modelosContrato, csrfToken, podeGerenciar: ger, reparc, documentos, vendedores })));
   }
   if ((m = matchRoute('/locacoes/:id/dados', pathname)) && method === 'POST') {
     if (!ger) return done(() => forbidden(res));
@@ -588,6 +589,13 @@ async function handleLocacaoPro(ctx) {
       db.prepare("INSERT INTO locacao_parcelas (locacao_id, numero, valor, vencimento, origem) VALUES (?, 0, ?, ?, 'entrada')").run(m.id, entrada, hoje());
     }
     db.prepare('UPDATE locacoes SET valor_combinado = (SELECT SUM(valor) FROM locacao_parcelas WHERE locacao_id=?) WHERE id=?').run(m.id, m.id);
+    // Vendedor (comissão): só muda quando o campo veio no formulário.
+    if (Object.prototype.hasOwnProperty.call(body, 'vendedor_id')) {
+      const vend = int(body.vendedor_id);
+      if (vend == null || db.prepare('SELECT id FROM users WHERE id=?').get(vend)) {
+        db.prepare('UPDATE locacoes SET vendedor_id=? WHERE id=?').run(vend, m.id);
+      }
+    }
     ok('Dados da locação salvos.' + avisoEntrada);
     return done(() => redirect(res, `/locacoes/${m.id}`));
   }
