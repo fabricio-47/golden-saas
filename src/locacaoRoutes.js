@@ -784,6 +784,61 @@ async function handleLocacaoPro(ctx) {
     return done(() => redirect(res, `/locacoes/${pc.locacao_id}`));
   }
 
+  // Alterar o vencimento de UMA parcela em aberto (acordo de data, moto na oficina...).
+  if ((m = matchRoute('/parcelas/:id/vencimento', pathname)) && method === 'POST') {
+    if (!ger) return done(() => forbidden(res));
+    const pc = db.prepare('SELECT * FROM locacao_parcelas WHERE id=?').get(m.id);
+    if (!pc) return done(() => notFound(res));
+    const volta = `/locacoes/${pc.locacao_id}`;
+    if (pc.pago) { erro('Parcela já paga: o vencimento não muda.'); return done(() => redirect(res, volta)); }
+    const nova = txt(body.vencimento);
+    if (!nova || !/^\d{4}-\d{2}-\d{2}$/.test(nova)) { erro('Informe a nova data de vencimento.'); return done(() => redirect(res, volta)); }
+    const antes = String(pc.vencimento || '').slice(0, 10);
+    if (nova === antes) { ok('Vencimento não mudou.'); return done(() => redirect(res, volta)); }
+    const motivo = txt(body.motivo);
+    const nota = `${brData(hoje())}: vencimento da parcela ${pc.numero} alterado de ${antes ? brData(antes) : '—'} para ${brData(nova)} por ${user.name}${motivo ? ' — ' + motivo : ''}.`;
+    db.prepare('UPDATE locacao_parcelas SET vencimento=? WHERE id=?').run(nova, pc.id);
+    db.prepare("UPDATE locacoes SET observacoes=CASE WHEN COALESCE(TRIM(observacoes),'')='' THEN ? ELSE observacoes || char(10) || ? END WHERE id=?").run(nota, nota, pc.locacao_id);
+    ok(`Parcela ${pc.numero}: vencimento passou para ${brData(nova)}.`);
+    return done(() => redirect(res, volta));
+  }
+  // Alterar o vencimento de TODAS as parcelas em aberto: a próxima vai para a nova
+  // data e as seguintes andam o mesmo número de dias (mantém o intervalo semanal).
+  // Entrada e cobranças avulsas não mudam.
+  if ((m = matchRoute('/locacoes/:id/mover-vencimentos', pathname)) && method === 'POST') {
+    if (!ger) return done(() => forbidden(res));
+    const loc = db.prepare('SELECT * FROM locacoes WHERE id=?').get(m.id);
+    if (!loc) return done(() => notFound(res));
+    const volta = `/locacoes/${m.id}`;
+    const abertas = db.prepare('SELECT * FROM locacao_parcelas WHERE locacao_id=? AND pago=0 AND origem IS NULL AND vencimento IS NOT NULL ORDER BY vencimento, numero').all(m.id);
+    if (!abertas.length) { erro('Não há parcelas em aberto para mover.'); return done(() => redirect(res, volta)); }
+    const nova = txt(body.nova_data);
+    if (!nova || !/^\d{4}-\d{2}-\d{2}$/.test(nova)) { erro('Informe a nova data da próxima parcela.'); return done(() => redirect(res, volta)); }
+    const primeira = String(abertas[0].vencimento).slice(0, 10);
+    const delta = Math.round((new Date(nova + 'T00:00:00Z') - new Date(primeira + 'T00:00:00Z')) / 86400000);
+    if (!delta) { ok('As datas não mudaram.'); return done(() => redirect(res, volta)); }
+    const somaDias = (iso, n) => { const d = new Date(String(iso).slice(0, 10) + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+    const motivo = txt(body.motivo);
+    const ultimaAntes = String(abertas[abertas.length - 1].vencimento).slice(0, 10);
+    const nota = `${brData(hoje())}: ${abertas.length} parcela(s) em aberto ${delta > 0 ? 'adiadas' : 'antecipadas'} ${Math.abs(delta)} dia(s) por ${user.name} — próxima ${brData(primeira)} → ${brData(nova)}, última ${brData(ultimaAntes)} → ${brData(somaDias(ultimaAntes, delta))}${motivo ? ' — ' + motivo : ''}.`;
+    db.exec('BEGIN');
+    try {
+      const up = db.prepare('UPDATE locacao_parcelas SET vencimento=? WHERE id=?');
+      abertas.forEach((p) => up.run(somaDias(p.vencimento, delta), p.id));
+      db.prepare(
+        `UPDATE locacoes SET devolucao_prevista=CASE WHEN devolucao_prevista IS NULL THEN NULL ELSE date(devolucao_prevista, ?) END,
+           observacoes=CASE WHEN COALESCE(TRIM(observacoes),'')='' THEN ? ELSE observacoes || char(10) || ? END WHERE id=?`
+      ).run(`${delta > 0 ? '+' : ''}${delta} days`, nota, nota, m.id);
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      erro('Não foi possível mover as datas: ' + e.message);
+      return done(() => redirect(res, volta));
+    }
+    ok(`${abertas.length} parcela(s) ${delta > 0 ? 'adiadas' : 'antecipadas'} ${Math.abs(delta)} dia(s). Próxima em ${brData(nova)}.`);
+    return done(() => redirect(res, volta));
+  }
+
   if ((m = matchRoute('/parcelas/:id/editar-recebimento', pathname)) && method === 'POST') {
     if (!ger) return done(() => forbidden(res));
     const pc = db.prepare('SELECT * FROM locacao_parcelas WHERE id=?').get(m.id);

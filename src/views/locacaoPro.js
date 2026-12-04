@@ -367,6 +367,34 @@ function reparcelarForm(loc, r, csrfToken) {
   </details>`;
 }
 
+// Mover o vencimento de todas as parcelas em aberto (mesmo deslocamento em dias).
+function moverVencimentosForm(loc, r, parcelas, csrfToken) {
+  if (!r) return '';
+  const abertas = (parcelas || []).filter((p) => !p.pago && !p.origem && p.vencimento).map((p) => String(p.vencimento).slice(0, 10)).sort();
+  if (!abertas.length) return '';
+  const dados = esc(JSON.stringify({ primeira: abertas[0], ultima: abertas[abertas.length - 1], qtd: abertas.length }));
+  return `<details style="margin-top:10px;"><summary>Alterar vencimento de todas as parcelas em aberto</summary>
+    <form method="POST" action="/locacoes/${loc.id}/mover-vencimentos" style="margin-top:8px;" onsubmit="return confirm('Mover o vencimento de todas as parcelas em aberto?');" data-movervenc="${dados}">${csrfInput(csrfToken)}
+      <p class="muted">Hoje: <b>${abertas.length}</b> parcela(s) em aberto, próxima em <b>${dt(abertas[0])}</b>. Escolha a nova data da próxima: as seguintes andam os mesmos dias e o intervalo entre elas não muda. Parcelas pagas, entrada e cobranças avulsas não mudam. Para um dia só, use "Alterar vencimento" na linha da parcela.</p>
+      <div class="form-grid">
+        <div class="field"><label>Nova data da próxima parcela *</label><input type="date" name="nova_data" value="${esc(abertas[0])}" required></div>
+        <div class="field"><label>Motivo</label><input type="text" name="motivo" placeholder="Ex.: moto 5 dias na oficina / cliente quer pagar na sexta"></div>
+      </div>
+      <p class="mv-previa" style="font-weight:600;"></p>
+      <button class="btn btn-sm">Mover vencimentos</button>
+    </form>
+    <script>(function(){var f=document.querySelector('form[data-movervenc]');if(!f)return;var d=JSON.parse(f.dataset.movervenc);
+      var DS=['domingo','segunda','terça','quarta','quinta','sexta','sábado'];
+      function pd(iso){return new Date(iso+'T00:00:00Z');}
+      function br(x){return x.toISOString().slice(0,10).split('-').reverse().join('/');}
+      function calc(){var o=f.querySelector('.mv-previa'),v=f.nova_data.value;if(!v){o.textContent='';return;}
+        var delta=Math.round((pd(v)-pd(d.primeira))/86400000);if(!delta){o.textContent='Sem mudança.';return;}
+        var u=pd(d.ultima);u.setUTCDate(u.getUTCDate()+delta);
+        o.textContent=(delta>0?'Adia ':'Antecipa ')+Math.abs(delta)+' dia(s): próxima em '+br(pd(v))+' ('+DS[pd(v).getUTCDay()]+'), última em '+br(u)+'.';}
+      f.nova_data.addEventListener('input',calc);calc();})();</script>
+  </details>`;
+}
+
 function locacaoDetalhePage({ user, flash, loc, parcelas, ocorrencias, modelosContrato, csrfToken, podeGerenciar, reparc = null, documentos = [], vendedores = [] }) {
   const total = parcelas.reduce((s, p) => s + (Number(p.valor) || 0), 0);
   const pago = parcelas.filter((p) => p.pago).reduce((s, p) => s + (Number(p.valor) || 0), 0);
@@ -387,7 +415,10 @@ function locacaoDetalhePage({ user, flash, loc, parcelas, ocorrencias, modelosCo
             <form method="POST" action="/parcelas/${p.id}/comprovante" enctype="multipart/form-data" style="margin:0;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">${csrfInput(csrfToken)}<input type="file" name="comprovante" accept="image/*,application/pdf" required style="font-size:11px;"><button class="btn btn-sm btn-secondary" type="submit">Anexar comprovante</button></form>
           </details>
         </div>`
-      : `<form method="POST" action="/parcelas/${p.id}/pagar" style="margin:0;display:flex;gap:6px;">${csrfInput(csrfToken)}<input type="hidden" name="voltar" value="loc${loc.id}"><select name="forma_pagamento" style="width:auto;">${FORMAS_PGTO.map((f) => `<option>${f}</option>`).join('')}</select><button class="btn btn-sm">Receber</button></form>`;
+      : `<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;"><form method="POST" action="/parcelas/${p.id}/pagar" style="margin:0;display:flex;gap:6px;">${csrfInput(csrfToken)}<input type="hidden" name="voltar" value="loc${loc.id}"><select name="forma_pagamento" style="width:auto;">${FORMAS_PGTO.map((f) => `<option>${f}</option>`).join('')}</select><button class="btn btn-sm">Receber</button></form>
+          <details style="font-size:12px;"><summary style="cursor:pointer;color:#8a6d00;">Alterar vencimento</summary>
+            <form method="POST" action="/parcelas/${p.id}/vencimento" style="margin:6px 0;display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;">${csrfInput(csrfToken)}<label style="font-size:11px;">Nova data<br><input type="date" name="vencimento" value="${esc(String(p.vencimento || '').slice(0, 10))}" required style="width:auto;"></label><label style="font-size:11px;">Motivo<br><input type="text" name="motivo" placeholder="Ex.: acordo com cliente" style="width:170px;"></label><button class="btn btn-sm" type="submit">Salvar data</button></form>
+          </details></div>`;
     return [String(p.numero) + (p.origem ? ' ' + badge(p.origem === 'entrada' ? 'entrada' : p.origem.startsWith('ocorrencia:') ? TIPOS_OCORRENCIA[p.origem.slice(11)] || 'ocorrência' : 'avulsa', p.origem === 'entrada' ? 'verde' : 'cinza') : ''), dt(p.vencimento), money(p.valor), st + (p.forma_pagamento ? ' ' + esc(p.forma_pagamento) : ''), acao];
   });
   const linO = ocorrencias.map((o) => [
@@ -448,7 +479,7 @@ function locacaoDetalhePage({ user, flash, loc, parcelas, ocorrencias, modelosCo
           <form method="POST" action="/locacoes/${loc.id}/parcela-avulsa" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">${csrfInput(csrfToken)}
             <input type="number" name="valor" step="0.01" min="0.01" required placeholder="Valor" style="width:140px;">
             <input type="date" name="vencimento" value="${hojeISO()}" style="width:auto;">
-            <button class="btn btn-sm">Adicionar</button></form></details>${reparcelarForm(loc, reparc, csrfToken)}`
+            <button class="btn btn-sm">Adicionar</button></form></details>${reparcelarForm(loc, reparc, csrfToken)}${moverVencimentosForm(loc, reparc, parcelas, csrfToken)}`
             : ''
         }
       </div>
