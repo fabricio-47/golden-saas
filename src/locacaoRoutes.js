@@ -785,21 +785,40 @@ async function handleLocacaoPro(ctx) {
   }
 
   // Alterar o vencimento de UMA parcela em aberto (acordo de data, moto na oficina...).
+  // Com "seguintes=1", as parcelas em aberto depois dela andam os mesmos dias.
   if ((m = matchRoute('/parcelas/:id/vencimento', pathname)) && method === 'POST') {
     if (!ger) return done(() => forbidden(res));
     const pc = db.prepare('SELECT * FROM locacao_parcelas WHERE id=?').get(m.id);
     if (!pc) return done(() => notFound(res));
-    const volta = `/locacoes/${pc.locacao_id}`;
+    const qq = body.q ? '?q=' + encodeURIComponent(body.q) : '';
+    const volta = body.voltar === 'agenda' ? '/frota/agenda-cobranca' + qq : `/locacoes/${pc.locacao_id}`;
     if (pc.pago) { erro('Parcela já paga: o vencimento não muda.'); return done(() => redirect(res, volta)); }
     const nova = txt(body.vencimento);
     if (!nova || !/^\d{4}-\d{2}-\d{2}$/.test(nova)) { erro('Informe a nova data de vencimento.'); return done(() => redirect(res, volta)); }
     const antes = String(pc.vencimento || '').slice(0, 10);
     if (nova === antes) { ok('Vencimento não mudou.'); return done(() => redirect(res, volta)); }
     const motivo = txt(body.motivo);
-    const nota = `${brData(hoje())}: vencimento da parcela ${pc.numero} alterado de ${antes ? brData(antes) : '—'} para ${brData(nova)} por ${user.name}${motivo ? ' — ' + motivo : ''}.`;
-    db.prepare('UPDATE locacao_parcelas SET vencimento=? WHERE id=?').run(nova, pc.id);
-    db.prepare("UPDATE locacoes SET observacoes=CASE WHEN COALESCE(TRIM(observacoes),'')='' THEN ? ELSE observacoes || char(10) || ? END WHERE id=?").run(nota, nota, pc.locacao_id);
-    ok(`Parcela ${pc.numero}: vencimento passou para ${brData(nova)}.`);
+    const somaDias = (iso, n) => { const d = new Date(String(iso).slice(0, 10) + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+    const delta = antes ? Math.round((new Date(nova + 'T00:00:00Z') - new Date(antes + 'T00:00:00Z')) / 86400000) : 0;
+    const seguintes = chk(body.seguintes) && antes && !pc.origem
+      ? db.prepare('SELECT * FROM locacao_parcelas WHERE locacao_id=? AND pago=0 AND origem IS NULL AND id<>? AND vencimento IS NOT NULL AND (vencimento > ? OR (vencimento = ? AND numero > ?)) ORDER BY vencimento, numero').all(pc.locacao_id, pc.id, antes, antes, pc.numero)
+      : [];
+    const extra = seguintes.length ? ` e mais ${seguintes.length} parcela(s) seguinte(s) ${delta > 0 ? 'adiadas' : 'antecipadas'} ${Math.abs(delta)} dia(s)` : '';
+    const nota = `${brData(hoje())}: vencimento da parcela ${pc.numero} alterado de ${antes ? brData(antes) : '—'} para ${brData(nova)}${extra} por ${user.name}${motivo ? ' — ' + motivo : ''}.`;
+    db.exec('BEGIN');
+    try {
+      const up = db.prepare('UPDATE locacao_parcelas SET vencimento=? WHERE id=?');
+      up.run(nova, pc.id);
+      seguintes.forEach((p) => up.run(somaDias(p.vencimento, delta), p.id));
+      if (seguintes.length) db.prepare("UPDATE locacoes SET devolucao_prevista=CASE WHEN devolucao_prevista IS NULL THEN NULL ELSE date(devolucao_prevista, ?) END WHERE id=?").run(`${delta > 0 ? '+' : ''}${delta} days`, pc.locacao_id);
+      db.prepare("UPDATE locacoes SET observacoes=CASE WHEN COALESCE(TRIM(observacoes),'')='' THEN ? ELSE observacoes || char(10) || ? END WHERE id=?").run(nota, nota, pc.locacao_id);
+      db.exec('COMMIT');
+    } catch (e) {
+      db.exec('ROLLBACK');
+      erro('Não foi possível alterar: ' + e.message);
+      return done(() => redirect(res, volta));
+    }
+    ok(`Locação #${pc.locacao_id}, parcela ${pc.numero}: vencimento passou para ${brData(nova)}${extra}.`);
     return done(() => redirect(res, volta));
   }
   // Alterar o vencimento de TODAS as parcelas em aberto: a próxima vai para a nova
@@ -858,7 +877,7 @@ async function handleLocacaoPro(ctx) {
   // ---------------- agenda de cobranca
   if (pathname === '/frota/agenda-cobranca' && method === 'GET') {
     if (!ger) return done(() => forbidden(res));
-    const parcelas = db.prepare(`SELECT p.id, p.valor, p.vencimento, p.numero, p.locacao_id, c.nome cliente_nome, c.telefone cliente_telefone, f.identificacao modelo FROM locacao_parcelas p JOIN locacoes l ON l.id=p.locacao_id LEFT JOIN clientes c ON c.id=l.cliente_id LEFT JOIN frota f ON f.id=l.frota_id WHERE p.pago=0 AND p.valor>0 ORDER BY p.vencimento ASC`).all();
+    const parcelas = db.prepare(`SELECT p.id, p.valor, p.vencimento, p.numero, p.origem, p.locacao_id, c.nome cliente_nome, c.telefone cliente_telefone, f.identificacao modelo FROM locacao_parcelas p JOIN locacoes l ON l.id=p.locacao_id LEFT JOIN clientes c ON c.id=l.cliente_id LEFT JOIN frota f ON f.id=l.frota_id WHERE p.pago=0 AND p.valor>0 ORDER BY p.vencimento ASC`).all();
     const nomeEmpresa = empresa().nome;
     const q = String(url.searchParams.get('q') || '').trim();
     const lista = q ? parcelas.filter((p) => bateBusca(q, [p.cliente_nome, p.cliente_telefone, p.modelo, '#' + p.locacao_id])) : parcelas;

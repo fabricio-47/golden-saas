@@ -367,6 +367,14 @@ function reparcelarForm(loc, r, csrfToken) {
   </details>`;
 }
 
+// Formulário "Alterar vencimento" de uma parcela (tela da locação e agenda de cobrança).
+function formVencimento(p, csrfToken, extras = '') {
+  const comSeguintes = !p.origem;
+  return `<details style="font-size:12px;"><summary style="cursor:pointer;color:#8a6d00;">Alterar vencimento</summary>
+    <form method="POST" action="/parcelas/${p.id}/vencimento" style="margin:6px 0;display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;">${csrfInput(csrfToken)}${extras}<label style="font-size:11px;">Nova data<br><input type="date" name="vencimento" value="${esc(String(p.vencimento || '').slice(0, 10))}" required style="width:auto;"></label><label style="font-size:11px;">Motivo<br><input type="text" name="motivo" placeholder="Ex.: acordo com cliente" style="width:170px;"></label>${comSeguintes ? `<label style="font-size:11px;display:flex;gap:4px;align-items:center;"><input type="checkbox" name="seguintes" value="1" style="width:auto;"> Mover também as seguintes (mesmos dias)</label>` : ''}<button class="btn btn-sm" type="submit">Salvar data</button></form>
+  </details>`;
+}
+
 // Mover o vencimento de todas as parcelas em aberto (mesmo deslocamento em dias).
 function moverVencimentosForm(loc, r, parcelas, csrfToken) {
   if (!r) return '';
@@ -416,9 +424,7 @@ function locacaoDetalhePage({ user, flash, loc, parcelas, ocorrencias, modelosCo
           </details>
         </div>`
       : `<div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start;"><form method="POST" action="/parcelas/${p.id}/pagar" style="margin:0;display:flex;gap:6px;">${csrfInput(csrfToken)}<input type="hidden" name="voltar" value="loc${loc.id}"><select name="forma_pagamento" style="width:auto;">${FORMAS_PGTO.map((f) => `<option>${f}</option>`).join('')}</select><button class="btn btn-sm">Receber</button></form>
-          <details style="font-size:12px;"><summary style="cursor:pointer;color:#8a6d00;">Alterar vencimento</summary>
-            <form method="POST" action="/parcelas/${p.id}/vencimento" style="margin:6px 0;display:flex;gap:6px;align-items:flex-end;flex-wrap:wrap;">${csrfInput(csrfToken)}<label style="font-size:11px;">Nova data<br><input type="date" name="vencimento" value="${esc(String(p.vencimento || '').slice(0, 10))}" required style="width:auto;"></label><label style="font-size:11px;">Motivo<br><input type="text" name="motivo" placeholder="Ex.: acordo com cliente" style="width:170px;"></label><button class="btn btn-sm" type="submit">Salvar data</button></form>
-          </details></div>`;
+          ${formVencimento(p, csrfToken)}</div>`;
     return [String(p.numero) + (p.origem ? ' ' + badge(p.origem === 'entrada' ? 'entrada' : p.origem.startsWith('ocorrencia:') ? TIPOS_OCORRENCIA[p.origem.slice(11)] || 'ocorrência' : 'avulsa', p.origem === 'entrada' ? 'verde' : 'cinza') : ''), dt(p.vencimento), money(p.valor), st + (p.forma_pagamento ? ' ' + esc(p.forma_pagamento) : ''), acao];
   });
   const linO = ocorrencias.map((o) => [
@@ -1073,7 +1079,8 @@ function agendaCobrancaPage({ user, flash, parcelas, hoje, empresa, csrfToken, q
       : '<span style="font-size:12px;color:#a1352a;">sem telefone</span>';
     const receber = `<form method="POST" action="/parcelas/${p.id}/pagar" style="margin:0;display:inline-flex;gap:4px;vertical-align:middle;">${csrfInput(csrfToken)}<input type="hidden" name="voltar" value="agenda">${q ? `<input type="hidden" name="q" value="${esc(q)}">` : ''}<select name="forma_pagamento" style="width:auto;">${FORMAS_PGTO.map((f) => `<option>${f}</option>`).join('')}</select><button class="btn btn-sm btn-secondary" type="submit">Receber</button></form>`;
     const dia = tipo === 'vencida' ? badge(`${-p.d}d atraso`, 'vermelho') : tipo === 'hoje' ? badge('hoje', 'amarelo') : badge(`em ${p.d}d`, 'cinza');
-    return `<tr><td><a class="link-btn" href="/locacoes/${p.locacao_id}">#${p.locacao_id}</a></td><td>${esc(p.cliente_nome || '—')}</td><td>${esc(p.cliente_telefone || '—')}</td><td>${esc(p.modelo || '')}</td><td>${dataBR(p.vencimento)} ${dia}</td><td style="text-align:right;">${money(p.valor)}</td><td style="white-space:nowrap;">${waBtn} ${receber}</td></tr>`;
+    const alterar = formVencimento(p, csrfToken, `<input type="hidden" name="voltar" value="agenda">${q ? `<input type="hidden" name="q" value="${esc(q)}">` : ''}`);
+    return `<tr><td><a class="link-btn" href="/locacoes/${p.locacao_id}">#${p.locacao_id}</a></td><td>${esc(p.cliente_nome || '—')}</td><td>${esc(p.cliente_telefone || '—')}</td><td>${esc(p.modelo || '')}</td><td>${dataBR(p.vencimento)} ${dia}</td><td style="text-align:right;">${money(p.valor)}</td><td><div style="white-space:nowrap;">${waBtn} ${receber}</div>${alterar}</td></tr>`;
   };
   const bloco = (titulo, arr, tipo) => {
     const total = arr.reduce((s, p) => s + (Number(p.valor) || 0), 0);
